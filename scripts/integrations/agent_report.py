@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import common
 
 from integrations import agent_dashboard_definition as dashboard_spec
-from integrations import span_dashboard, task_evidence
+from integrations import agent_overview, span_dashboard, task_evidence
 
 UTC = dt.timezone.utc
 FIELDS = "basic,model,usage,metrics"
@@ -1041,6 +1041,7 @@ def build_report(
     task_snapshot: dict[str, Any] | None = None,
     budget: ReportBudget | None = None,
     schema_version: str = DEFAULT_REPORT_SCHEMA_VERSION,
+    include_overview: bool = False,
 ) -> dict[str, Any]:
     if schema_version not in REPORT_SCHEMA_VERSIONS:
         raise ValueError("Unsupported report schema version.")
@@ -1534,6 +1535,8 @@ def build_report(
             }
             for session, group in sorted(sessions.items())
         ]
+    if include_overview:
+        report["overview"] = agent_overview.build_overview(report)
     return report
 
 
@@ -1592,6 +1595,14 @@ def main(argv: list[str] | None = None) -> None:
         help="Include private trace/session IDs and structural per-turn timelines",
     )
     parser.add_argument(
+        "--include-overview",
+        action="store_true",
+        help=(
+            "Append an opt-in JSON overview with source-gated cards and no "
+            "configured objective thresholds"
+        ),
+    )
+    parser.add_argument(
         "--session-id",
         help="Restrict the scan to one session; child sessions are not included",
     )
@@ -1638,6 +1649,7 @@ def main(argv: list[str] | None = None) -> None:
                 task_snapshot=snapshot,
                 budget=budget,
                 schema_version=args.schema_version,
+                include_overview=args.include_overview,
             )
             output = serialize_report(result, budget=budget)
         # stdout transport can stall or fail; it is outside the report deadline.
@@ -1647,6 +1659,6 @@ def main(argv: list[str] | None = None) -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, TypeError, ValueError, KeyError) as exc:
         print(f"Agent report failed: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

@@ -22,6 +22,7 @@ import common
 from integrations import (
     agent_dashboard,
     agent_dashboard_definition,
+    agent_overview,
     agent_query,
     span_dashboard,
 )
@@ -1879,6 +1880,188 @@ class GeneratedQueryClient:
         self.response_bytes_received += response_size
         self.requests += 1
         return page
+
+
+class OverviewTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.start = dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc)
+        self.end = dt.datetime(2026, 11, 21, tzinfo=dt.timezone.utc)
+        self.rows = [
+            report.select(
+                observation(
+                    "synthetic-turn",
+                    "opencode.turn",
+                    "AGENT",
+                    isRootObservation=True,
+                    startTime="2026-11-20T00:00:00Z",
+                )
+            ),
+            report.select(
+                observation(
+                    "synthetic-generation",
+                    "opencode.generation",
+                    "GENERATION",
+                    "synthetic-turn",
+                    startTime="2026-11-20T00:00:01Z",
+                    usageDetails={"input": 3, "output": 1},
+                )
+            ),
+        ]
+
+    def test_health_state_requires_objective_and_evidence_gates(self) -> None:
+        objective = {
+            "target": 0.8,
+            "direction": "at_least",
+            "minimum_coverage": 0.9,
+            "minimum_sample_size": 5,
+        }
+        self.assertEqual(
+            agent_overview.evaluate_health(None, objective, coverage=1, sample_size=10),
+            "unknown",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(
+                0, {**objective, "target": None}, coverage=1, sample_size=10
+            ),
+            "no-target",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(0.8, objective, coverage=0.9, sample_size=5),
+            "healthy",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(0.7, objective, coverage=0.9, sample_size=5),
+            "degraded",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(
+                0.7, objective, coverage=0.89, sample_size=100
+            ),
+            "unknown",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(0.7, objective, coverage=1, sample_size=4),
+            "unknown",
+        )
+        self.assertEqual(
+            agent_overview.evaluate_health(
+                None,
+                None,
+                coverage=None,
+                sample_size=None,
+                severe_failure=True,
+            ),
+            "failing",
+        )
+
+    def test_overview_is_opt_in_and_keeps_unready_cards_unknown(self) -> None:
+        legacy = report.build_report(self.rows, self.start, self.end)
+        result = report.build_report(
+            self.rows, self.start, self.end, include_overview=True
+        )
+        version_two = report.build_report(
+            self.rows,
+            self.start,
+            self.end,
+            schema_version="2.0",
+            include_overview=True,
+        )
+        self.assertEqual(legacy["schema_version"], "1.0")
+        self.assertNotIn("overview", legacy)
+        self.assertEqual(result["schema_version"], "1.0")
+        self.assertEqual(version_two["schema_version"], "2.0")
+        self.assertIn("overview", version_two)
+
+        overview = result["overview"]
+        self.assertEqual(next(iter(overview)), "banner")
+        self.assertEqual(overview["banner"]["scope"], result["window"])
+        self.assertEqual(
+            overview["banner"]["coverage"]["capture_completeness"], "unknown"
+        )
+        self.assertEqual(overview["banner"]["freshness"]["source_watermark"], None)
+        self.assertEqual(overview["filter_context"]["window"], result["window"])
+        self.assertTrue(overview["filter_context"]["preserved_on_drilldown"])
+        self.assertEqual(
+            [card["family_id"] for card in overview["health_cards"]],
+            ["Q3", "Q2", "T4", "F3"],
+        )
+        self.assertEqual(
+            [view["id"] for view in overview["evidence_views"]],
+            [
+                "root_turn_activity",
+                "linked_generation_activity",
+                "linked_tool_activity",
+                "runtime_busy_period_events",
+            ],
+        )
+        for card in overview["health_cards"]:
+            self.assertEqual(card["availability"], "unavailable")
+            for component in card["components"]:
+                with self.subTest(metric_id=component["metric_id"]):
+                    self.assertEqual(component["availability"], "unavailable")
+                    self.assertEqual(component["health_state"], "unknown")
+                    self.assertEqual(component["objective_state"], "no-target")
+                    self.assertIsNone(component["value"])
+                    self.assertEqual(component["delivery_state"], "planned")
+                    self.assertTrue(component["availability_reason"])
+        objectives = overview["objective_registry"]
+        self.assertEqual(objectives["targets_configured"], 0)
+        self.assertFalse(objectives["thresholds_enabled"])
+        self.assertTrue(
+            all(item["target"] is None for item in objectives["objectives"])
+        )
+        alert_plan = overview["alert_plan"]
+        self.assertFalse(alert_plan["enabled"])
+        self.assertFalse(alert_plan["automatic"])
+        self.assertFalse(alert_plan["schedules_enabled"])
+        self.assertTrue(all(not family["enabled"] for family in alert_plan["families"]))
+        self.assertEqual(overview["outcome_trends"]["task_outcomes"], "unavailable")
+        self.assertEqual(
+            overview["quality_resource_tradeoff"]["availability"], "unavailable"
+        )
+        self.assertEqual(overview["issue_ranking"]["availability"], "unavailable")
+
+        encoded = report.serialize_report(result)
+        decoded = json.loads(encoded)
+        self.assertEqual(decoded["overview"]["schema_version"], "aiobs.overview.v1")
+        self.assertNotIn("synthetic-generation", encoded)
+
+    def test_cli_overview_flag_does_not_change_report_schema(self) -> None:
+        output = io.StringIO()
+        with (
+            mock.patch.object(
+                report.common,
+                "report_query_lock",
+                return_value=contextlib.nullcontext(),
+            ),
+            mock.patch.object(
+                report,
+                "enforce_wall_time_budget",
+                return_value=contextlib.nullcontext(),
+            ),
+            mock.patch.object(
+                report.span_dashboard,
+                "context",
+                return_value=(object(), None, None),
+            ),
+            mock.patch.object(
+                report, "fetch_observations", return_value=(self.rows, 0)
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            report.main(
+                [
+                    "--from-time",
+                    self.start.isoformat(),
+                    "--to-time",
+                    self.end.isoformat(),
+                    "--include-overview",
+                ]
+            )
+
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["schema_version"], "1.0")
+        self.assertIn("overview", result)
 
 
 class QueryTests(unittest.TestCase):
