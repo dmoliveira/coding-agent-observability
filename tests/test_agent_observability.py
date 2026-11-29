@@ -276,6 +276,18 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertIn("not coverage", widget["description"])
 
+    def test_native_model_charts_disclose_unknown_purpose_and_cost_provenance(
+        self,
+    ) -> None:
+        widgets = agent_dashboard_definition.definitions()["performance"]["widgets"]
+        self.assertIn("purpose is not available", widgets["model_calls"]["description"])
+        for key in ("model_cost", "cost_trend"):
+            with self.subTest(widget=key):
+                description = widgets[key]["description"]
+                self.assertIn("reported-versus-inferred provenance", description)
+                self.assertIn("currency", description)
+                self.assertIn("not billing", description)
+
     def test_external_change_aborts_before_any_write(self) -> None:
         self.apply()
         state, _ = span_dashboard.read_state(agent_dashboard.STATE_NAME)
@@ -657,6 +669,138 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(timeline["tool-00"]["elapsed_latency_seconds"], 1)
         self.assertEqual(timeline["tool-01"]["elapsed_latency_status"], "missing")
         self.assertEqual(timeline["tool-02"]["elapsed_latency_status"], "invalid")
+
+    def test_schema_two_model_usage_uses_source_identity_and_never_infers_purpose(
+        self,
+    ) -> None:
+        start = dt.datetime(2026, 11, 8, tzinfo=dt.timezone.utc)
+        end = dt.datetime(2026, 11, 10, tzinfo=dt.timezone.utc)
+        rows = [
+            observation(
+                "valid-a",
+                "opencode.generation",
+                "GENERATION",
+                model="model-a",
+                startTime="2026-11-08T23:59:00Z",
+                endTime="2026-11-09T00:00:02Z",
+                usageDetails={
+                    "input": 0,
+                    "output": 2,
+                    "total": 2,
+                    "reasoning": 1,
+                    "cache_read": 3,
+                    "cache_write": 4,
+                },
+            ),
+            # The same source identity must not become another observed generation.
+            observation(
+                "valid-a",
+                "opencode.generation",
+                "GENERATION",
+                model="model-a",
+                startTime="2026-11-08T23:59:00Z",
+                endTime="2026-11-09T00:00:02Z",
+                usageDetails={
+                    "input": 0,
+                    "output": 2,
+                    "total": 2,
+                    "reasoning": 1,
+                    "cache_read": 3,
+                    "cache_write": 4,
+                },
+            ),
+            observation(
+                "missing-end",
+                "opencode.generation",
+                "GENERATION",
+                model="model-a",
+                startTime="2026-11-08T23:58:00Z",
+                endTime=None,
+            ),
+            observation(
+                "invalid-start",
+                "opencode.generation",
+                "GENERATION",
+                model="model-b",
+                startTime="SYNTHETIC_INVALID_TIMESTAMP",
+                endTime="2026-11-09T00:00:01Z",
+            ),
+            observation(
+                "reversed",
+                "opencode.generation",
+                "GENERATION",
+                model="model-b",
+                startTime="2026-11-09T00:02:00Z",
+                endTime="2026-11-09T00:01:00Z",
+            ),
+            observation(
+                "valid-c",
+                "opencode.generation",
+                "GENERATION",
+                model="model-c",
+                startTime="2026-11-09T00:03:00Z",
+                endTime="2026-11-09T00:03:04Z",
+                totalCost=None,
+            ),
+            observation(
+                "zero-duration",
+                "opencode.generation",
+                "GENERATION",
+                model="model-c",
+                startTime="2026-11-09T00:04:00Z",
+                endTime="2026-11-09T00:04:00Z",
+                totalCost=None,
+            ),
+        ]
+        selected = [report.select(row) for row in rows]
+        legacy = report.build_report(selected, start, end)
+        result = report.build_report(selected, start, end, schema_version="2.0")
+
+        self.assertNotIn("model_usage", legacy)
+        usage = result["model_usage"]
+        self.assertEqual(usage["observed_generation_count"], 6)
+        self.assertIsNone(usage["purpose"])
+        self.assertIn("unknown", usage["purpose_reason"])
+        self.assertEqual(
+            usage["duration"],
+            {
+                "unit": "seconds",
+                "eligible": 6,
+                "reported": 3,
+                "missing": 1,
+                "invalid": 2,
+                "p50": 4,
+                "p95": 62,
+                "duration_basis": "endTime - startTime",
+                "quantile_method": "nearest-rank (ceil(p*n)-1)",
+            },
+        )
+        by_model = {item["model"]: item for item in usage["by_model"]}
+        self.assertEqual(set(by_model), {"model-a", "model-b", "model-c"})
+        self.assertEqual(by_model["model-a"]["observed_generation_count"], 2)
+        self.assertEqual(by_model["model-b"]["duration"]["invalid"], 2)
+        self.assertEqual(by_model["model-c"]["observed_generation_count"], 2)
+        self.assertEqual(by_model["model-c"]["duration"]["p50"], 0)
+        self.assertEqual(
+            usage["reported_tokens"]["cache_read"],
+            {"sum": 3, "reported": 1, "missing": 5, "excluded": 0},
+        )
+        self.assertIsNone(usage["provider_cost"]["value"])
+        self.assertIsNone(usage["provider_cost"]["currency"])
+        self.assertIn("reported or inferred", usage["provider_cost"]["reason"])
+        self.assertIsNone(usage["output_throughput"]["tokens_per_second"])
+        self.assertIsNone(usage["output_throughput"]["eligible_matched_denominator"])
+        self.assertEqual(usage["start_time_coverage"]["without_valid_start_time"], 1)
+        self.assertEqual(usage["start_time_coverage"]["eligible_in_window"], 5)
+        by_day = {item["day"]: item for item in usage["by_day_utc"]}
+        self.assertEqual(by_day["2026-11-08"]["observed_generation_count"], 2)
+        self.assertEqual(by_day["2026-11-09"]["observed_generation_count"], 3)
+        self.assertEqual(
+            [item["model"] for item in by_day["2026-11-09"]["by_model"]],
+            ["model-b", "model-c"],
+        )
+        self.assertIn("main-loop", json.dumps(usage["limitations"]))
+        self.assertNotIn("SYNTHETIC_INVALID_TIMESTAMP", json.dumps(result))
 
     def test_start_time_populations_keep_f1_scopes_and_window_separate(self) -> None:
         before = report.select(

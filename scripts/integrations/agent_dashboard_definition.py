@@ -300,7 +300,7 @@ def definitions() -> dict[str, dict[str, Any]]:
             "widgets": {
                 "model_calls": widget(
                     "OpenCode model observations by model",
-                    "Generation count by provided model; names may be missing.",
+                    "Observed generation count by the source-provided model; names may be missing and generation purpose is not available here.",
                     GENERATION,
                     dimension="providedModelName",
                     chart="HORIZONTAL_BAR",
@@ -391,8 +391,8 @@ def definitions() -> dict[str, dict[str, Any]]:
                     "PIVOT_TABLE",
                 ),
                 "model_cost": widget(
-                    "OpenCode reported cost by model",
-                    "Recorded/inferred provider cost only, not a guaranteed bill; cost may be missing.",
+                    "OpenCode totalCost by model",
+                    "Native totalCost source measure only; its reported-versus-inferred provenance, currency and coverage are unresolved. It is not billing and may be missing.",
                     GENERATION,
                     "totalCost",
                     "sum",
@@ -400,8 +400,8 @@ def definitions() -> dict[str, dict[str, Any]]:
                     "HORIZONTAL_BAR",
                 ),
                 "cost_trend": widget(
-                    "OpenCode reported cost over time",
-                    "Recorded generation cost by start time; provider cost may be missing or differ from billing.",
+                    "OpenCode totalCost over time",
+                    "Native totalCost source measure by start time; reported-versus-inferred provenance, currency and coverage are unresolved. It is not billing and may be missing.",
                     GENERATION,
                     "totalCost",
                     "sum",
