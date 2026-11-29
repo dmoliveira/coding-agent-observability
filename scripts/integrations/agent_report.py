@@ -197,6 +197,10 @@ def select(row: Any) -> dict[str, Any]:
         value is not None and (not isinstance(value, str) or len(value) > 512)
         for value in (row.get("startTime"), row.get("endTime"))
     )
+    selected["_generation_interval_invalid"] = row.get("type") == "GENERATION" and any(
+        value is not None and (not isinstance(value, str) or len(value) > 512)
+        for value in (row.get("startTime"), row.get("endTime"))
+    )
     for key in ("id", "traceId"):
         if (
             not isinstance(selected[key], str)
@@ -278,7 +282,7 @@ def invalid_observation_fingerprint(row: dict[str, Any], key: bytes) -> bytes:
     """Compare rejected metric inputs without retaining or emitting their values."""
     usage = invalid_usage_fingerprint(row.get("usageDetails"), key)
     interval_values = {}
-    if row.get("type") == "TOOL":
+    if row.get("type") in ("TOOL", "GENERATION"):
         interval_values = {
             field: row[field]
             for field in ("startTime", "endTime")
@@ -451,6 +455,162 @@ def tool_elapsed_duration(row: dict[str, Any]) -> tuple[str, float | None]:
     if end < start:
         return "invalid", None
     return "reported", (end - start).total_seconds()
+
+
+def generation_elapsed_duration(row: dict[str, Any]) -> tuple[str, float | None]:
+    """Use only source endpoints for one observed generation identity."""
+    if row.get("_generation_interval_invalid") is True:
+        return "invalid", None
+    start_value, end_value = row.get("startTime"), row.get("endTime")
+    endpoints = []
+    for value in (start_value, end_value):
+        if value is None:
+            endpoints.append(None)
+            continue
+        try:
+            endpoints.append(timestamp(value))
+        except ValueError:
+            return "invalid", None
+    if start_value is None or end_value is None:
+        return "missing", None
+    start, end = endpoints
+    assert start is not None and end is not None
+    if end < start:
+        return "invalid", None
+    return "reported", (end - start).total_seconds()
+
+
+def generation_duration_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize elapsed time without using the source latency scalar."""
+    values = []
+    outcomes: Counter[str] = Counter()
+    for row in rows:
+        status, duration = generation_elapsed_duration(row)
+        outcomes[status] += 1
+        if status == "reported" and duration is not None:
+            values.append(duration)
+    return {
+        "unit": "seconds",
+        "eligible": len(rows),
+        "reported": outcomes["reported"],
+        "missing": outcomes["missing"],
+        "invalid": outcomes["invalid"],
+        "p50": percentile(values, 0.5),
+        "p95": percentile(values, 0.95),
+        "duration_basis": "endTime - startTime",
+        "quantile_method": "nearest-rank (ceil(p*n)-1)",
+    }
+
+
+UNAVAILABLE_COST = {
+    "value": None,
+    "currency": None,
+    "coverage": None,
+    "reason": (
+        "Unavailable: the bounded report projection cannot establish whether "
+        "provider cost was reported or inferred, its currency, or cost coverage."
+    ),
+}
+UNAVAILABLE_OUTPUT_THROUGHPUT = {
+    "tokens_per_second": None,
+    "eligible_matched_denominator": None,
+    "reason": (
+        "Unavailable: no source-backed decoded-token measure and eligible matched "
+        "duration denominator are present in this report."
+    ),
+}
+
+
+def unavailable_measure(template: dict[str, Any]) -> dict[str, Any]:
+    """Return independent null-only caveats for every aggregate or group."""
+    return dict(template)
+
+
+def model_usage_summary(
+    rows: list[dict[str, Any]], *, schema_version: str
+) -> dict[str, Any]:
+    """Expose observed model usage without inferring a generation purpose."""
+    return {
+        "observed_generation_count": len(rows),
+        "purpose": None,
+        "purpose_reason": (
+            "unknown: no existing source-backed generation-purpose field is selected"
+        ),
+        "duration": generation_duration_summary(rows),
+        "reported_tokens": usage_summary(rows, schema_version=schema_version),
+        "provider_cost": unavailable_measure(UNAVAILABLE_COST),
+        "output_throughput": unavailable_measure(UNAVAILABLE_OUTPUT_THROUGHPUT),
+    }
+
+
+def model_usage_time_groups(
+    rows: list[dict[str, Any]],
+    start: dt.datetime,
+    end: dt.datetime,
+    *,
+    schema_version: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+    """Bucket all candidate generations by valid source start time and model."""
+    daily: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    weekly: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    invalid_start = outside_window = 0
+    groups: set[tuple[str, str, str]] = set()
+    for row in rows:
+        try:
+            started = timestamp(row.get("startTime"))
+        except ValueError:
+            invalid_start += 1
+            continue
+        if not start <= started < end:
+            outside_window += 1
+            continue
+        day = started.date().isoformat()
+        year, week, _ = started.date().isocalendar()
+        iso_week = f"{year}-W{week:02d}"
+        model = safe_name(row.get("model"))
+        groups.update({("day", day, model), ("week", iso_week, model)})
+        if len(groups) > MAX_TIME_MODEL_GROUPS:
+            raise BudgetExceeded(
+                "Day/week model-group budget exceeded; narrow the window and retry."
+            )
+        daily[day][model].append(row)
+        weekly[iso_week][model].append(row)
+
+    def buckets(
+        values: dict[str, dict[str, list[dict[str, Any]]]], key: str
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                key: bucket,
+                "observed_generation_count": sum(
+                    len(model_rows) for model_rows in by_model.values()
+                ),
+                "by_model": [
+                    {
+                        "model": model,
+                        **model_usage_summary(
+                            model_rows, schema_version=schema_version
+                        ),
+                    }
+                    for model, model_rows in sorted(by_model.items())
+                ],
+            }
+            for bucket, by_model in sorted(values.items())
+        ]
+
+    return (
+        buckets(daily, "day"),
+        buckets(weekly, "week"),
+        {
+            "without_valid_start_time": invalid_start,
+            "outside_window": outside_window,
+            "eligible_in_window": len(rows) - invalid_start - outside_window,
+        },
+    )
 
 
 def tool_latency_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -999,7 +1159,10 @@ def build_report(
     tools = [row for row in linked if kind(row) == "tool"]
     generations = [row for row in linked if kind(row) == "generation"]
     retries = [row for row in linked if kind(row) == "retry"]
-    generation_candidates = [row for row in rows if kind(row) == "generation"]
+    # `index` carries the source's stable `(traceId, id)` identity. Fetching
+    # already rejects conflicting duplicates; using it here also keeps direct
+    # callers from counting one observed generation identity more than once.
+    generation_candidates = [row for row in index.values() if kind(row) == "generation"]
     retry_candidates = [row for row in rows if kind(row) == "retry"]
     runtime_events = [row for row in rows if kind(row) == "runtime"]
     compaction_events = [
@@ -1112,6 +1275,14 @@ def build_report(
     }
     if schema_version == "2.0":
         linked_tool_report["elapsed_latency"] = tool_latency_summary(tools)
+        enforce_group_budget(generation_candidates, "model", "Model")
+        (
+            model_usage_by_day,
+            model_usage_by_week,
+            model_usage_start_time_coverage,
+        ) = model_usage_time_groups(
+            generation_candidates, start, end, schema_version=schema_version
+        )
 
     computed_at = dt.datetime.now(UTC)
     report: dict[str, Any] = {
@@ -1241,6 +1412,38 @@ def build_report(
             "context_and_compaction_quality": "Context capacity and compaction quality are not available here.",
         },
     }
+    if schema_version == "2.0":
+        by_model: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in generation_candidates:
+            by_model[safe_name(row.get("model"))].append(row)
+        report["model_usage"] = {
+            "evidence_class": "observed OpenCode generation candidates",
+            "identity": (
+                "unique source (traceId, id) observation identity from the bounded scan"
+            ),
+            "scope": (
+                "All observed OpenCode GENERATION candidates in the scan; this is "
+                "not limited to generations linked to a returned turn."
+            ),
+            **model_usage_summary(generation_candidates, schema_version=schema_version),
+            "by_model": [
+                {
+                    "model": model,
+                    **model_usage_summary(model_rows, schema_version=schema_version),
+                }
+                for model, model_rows in sorted(by_model.items())
+            ],
+            "by_day_utc": model_usage_by_day,
+            "by_iso_week_utc": model_usage_by_week,
+            "start_time_coverage": model_usage_start_time_coverage,
+            "limitations": [
+                "Purpose is null/unknown rather than inferred as main-loop, compaction, title or auxiliary work.",
+                "Day and ISO-week groups require a valid source startTime in the half-open UTC report window.",
+                "Missing, invalid or reversed interval endpoints are excluded from duration percentiles, not converted to zero.",
+                "Token fields retain raw provider categories and may overlap; input, output and total are not reconciled.",
+                "The bounded scan does not establish complete source capture, billing, provider cost provenance or currency.",
+            ],
+        }
     if task_snapshot is not None:
         report["task_attestations"] = task_evidence.summarize(
             task_snapshot,
