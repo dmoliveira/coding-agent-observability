@@ -621,7 +621,8 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 durations.append(seconds)
     return {
         "identity": (
-            "opaque adapter request-trace identity plus the exact source session ID"
+            "legacy adapter request-trace identity (not emitted or project-keyed) "
+            "plus the exact source session ID"
         ),
         "ask_observations": sum(
             row["name"] == dashboard_spec.PERMISSION_ASK for row in rows
@@ -630,7 +631,6 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             row["name"] in dashboard_spec.PERMISSION_REPLIES for row in rows
         ),
         "request_groups": len(groups),
-        "explicit_request_trace_groups": len(groups),
         **{
             key: counts[key]
             for key in (
@@ -655,32 +655,47 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def start_time_populations(
     populations: dict[str, list[dict[str, Any]]],
+    start: dt.datetime,
+    end: dt.datetime,
+    *,
+    budget: ReportBudget | None = None,
 ) -> dict[str, Any]:
     """Keep observed populations separate; no cross-population joins or sums."""
     result: dict[str, Any] = {
-        "basis": "valid observation startTime in UTC",
+        "basis": "valid observation startTime in the half-open UTC report window",
         "populations": {},
         "interpretation": (
             "Each population is independent and start-time bucketed. Counts are not "
             "task outcomes or a common lifecycle cohort."
         ),
     }
+    position = 0
     for name, rows in populations.items():
         daily: Counter[str] = Counter()
         weekly: Counter[str] = Counter()
         invalid = 0
+        outside_window = 0
         for row in rows:
+            if budget is not None and position % 256 == 0:
+                budget.check()
+            position += 1
             try:
-                date = timestamp(row.get("startTime")).date()
+                started = timestamp(row.get("startTime"))
             except ValueError:
                 invalid += 1
                 continue
+            if not start <= started < end:
+                outside_window += 1
+                continue
+            date = started.date()
             year, week, _ = date.isocalendar()
             daily[date.isoformat()] += 1
             weekly[f"{year}-W{week:02d}"] += 1
         result["populations"][name] = {
             "observations": len(rows),
+            "eligible_in_window": len(rows) - invalid - outside_window,
             "without_valid_start_time": invalid,
+            "outside_window": outside_window,
             "by_day_utc": [
                 {"day": day, "observations": count}
                 for day, count in sorted(daily.items())
@@ -705,6 +720,13 @@ def busy_period_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 names[name] for name in dashboard_spec.INTERRUPTED
             ),
         },
+        "interrupted_event_reasons": {
+            name: names[name] for name in dashboard_spec.INTERRUPTED
+        },
+        "pairing": (
+            "unavailable; start and terminal events are independently counted and "
+            "must not be paired to each other, turns or tasks"
+        ),
         "interpretation": (
             "Recorded session busy-period starts and terminal event categories only; "
             "they are not prompt or task outcomes and are not joined to turns."
@@ -977,6 +999,8 @@ def build_report(
     tools = [row for row in linked if kind(row) == "tool"]
     generations = [row for row in linked if kind(row) == "generation"]
     retries = [row for row in linked if kind(row) == "retry"]
+    generation_candidates = [row for row in rows if kind(row) == "generation"]
+    retry_candidates = [row for row in rows if kind(row) == "retry"]
     runtime_events = [row for row in rows if kind(row) == "runtime"]
     compaction_events = [
         row
@@ -1155,11 +1179,14 @@ def build_report(
         "start_time_populations": start_time_populations(
             {
                 "root_turns": root_turns,
-                "linked_generations": generations,
+                "generations": generation_candidates,
                 "linked_tools": tools,
-                "linked_retries": retries,
+                "retries": retry_candidates,
                 "runtime_events": runtime_events,
-            }
+            },
+            start,
+            end,
+            budget=budget,
         ),
         "runtime_events": {
             "observations": len(runtime_events),

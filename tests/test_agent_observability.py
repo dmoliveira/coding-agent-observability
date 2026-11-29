@@ -474,16 +474,16 @@ class ReportTests(unittest.TestCase):
             set(populations),
             {
                 "root_turns",
-                "linked_generations",
+                "generations",
                 "linked_tools",
-                "linked_retries",
+                "retries",
                 "runtime_events",
             },
         )
         self.assertEqual(populations["root_turns"]["observations"], 1)
-        self.assertEqual(populations["linked_generations"]["observations"], 2)
+        self.assertEqual(populations["generations"]["observations"], 2)
         self.assertEqual(populations["linked_tools"]["observations"], 2)
-        self.assertEqual(populations["linked_retries"]["observations"], 1)
+        self.assertEqual(populations["retries"]["observations"], 1)
         self.assertEqual(populations["runtime_events"]["observations"], 0)
         by_id = {item["observation_id"]: item for item in value["turn_details"]}
         self.assertEqual(
@@ -657,6 +657,67 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(timeline["tool-00"]["elapsed_latency_seconds"], 1)
         self.assertEqual(timeline["tool-01"]["elapsed_latency_status"], "missing")
         self.assertEqual(timeline["tool-02"]["elapsed_latency_status"], "invalid")
+
+    def test_start_time_populations_keep_f1_scopes_and_window_separate(self) -> None:
+        before = report.select(
+            observation(
+                "before",
+                "opencode.generation",
+                "GENERATION",
+                startTime="2026-11-18T23:59:59Z",
+            )
+        )
+        valid = report.select(
+            observation(
+                "valid",
+                "opencode.generation",
+                "GENERATION",
+                startTime="2026-11-20T00:00:00Z",
+            )
+        )
+        after = report.select(
+            observation(
+                "after",
+                "opencode.generation.retry",
+                "EVENT",
+                startTime="2026-11-21T00:00:00Z",
+            )
+        )
+        invalid = report.select(
+            observation(
+                "invalid",
+                "opencode.generation.retry",
+                "EVENT",
+                startTime=None,
+            )
+        )
+        result = report.start_time_populations(
+            {"generations": [before, valid], "retries": [after, invalid]},
+            self.start,
+            self.end,
+        )["populations"]
+        self.assertEqual(
+            result["generations"],
+            {
+                "observations": 2,
+                "eligible_in_window": 1,
+                "without_valid_start_time": 0,
+                "outside_window": 1,
+                "by_day_utc": [{"day": "2026-11-20", "observations": 1}],
+                "by_iso_week_utc": [{"week": "2026-W47", "observations": 1}],
+            },
+        )
+        self.assertEqual(
+            result["retries"],
+            {
+                "observations": 2,
+                "eligible_in_window": 0,
+                "without_valid_start_time": 1,
+                "outside_window": 1,
+                "by_day_utc": [],
+                "by_iso_week_utc": [],
+            },
+        )
 
     def test_invalid_tool_timestamp_precedes_a_missing_endpoint(self) -> None:
         rows = [
@@ -1495,6 +1556,13 @@ class ReportTests(unittest.TestCase):
                     "failed_event": 0,
                     "interrupted_event": 0,
                 },
+                "interrupted_event_reasons": {
+                    name: 0 for name in agent_dashboard_definition.INTERRUPTED
+                },
+                "pairing": (
+                    "unavailable; start and terminal events are independently counted and "
+                    "must not be paired to each other, turns or tasks"
+                ),
                 "interpretation": (
                     "Recorded session busy-period starts and terminal event categories only; "
                     "they are not prompt or task outcomes and are not joined to turns."
@@ -1615,8 +1683,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result["invalid_timestamps"], 1)
         self.assertEqual(result["reply_before_ask"], 1)
         self.assertEqual(result["request_groups"], 7)
-        self.assertEqual(result["explicit_request_trace_groups"], 7)
         self.assertIn("request-trace identity", result["identity"])
+        self.assertIn("not emitted or project-keyed", result["identity"])
 
 
 class GeneratedQueryClient:
