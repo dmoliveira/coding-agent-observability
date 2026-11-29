@@ -469,6 +469,22 @@ class ReportTests(unittest.TestCase):
             value["linked_generations"]["reported_tokens"]["reasoning"]["sum"]
         )
         self.assertEqual(value["linked_retry_events"], 1)
+        populations = value["start_time_populations"]["populations"]
+        self.assertEqual(
+            set(populations),
+            {
+                "root_turns",
+                "linked_generations",
+                "linked_tools",
+                "linked_retries",
+                "runtime_events",
+            },
+        )
+        self.assertEqual(populations["root_turns"]["observations"], 1)
+        self.assertEqual(populations["linked_generations"]["observations"], 2)
+        self.assertEqual(populations["linked_tools"]["observations"], 2)
+        self.assertEqual(populations["linked_retries"]["observations"], 1)
+        self.assertEqual(populations["runtime_events"]["observations"], 0)
         by_id = {item["observation_id"]: item for item in value["turn_details"]}
         self.assertEqual(
             {x["observation_id"] for x in by_id["turn"]["timeline"]},
@@ -1471,6 +1487,21 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(value["turn_details"][0]["timeline"], [])
         self.assertIn("not prompt or task outcomes", value["runtime_events"]["scope"])
         self.assertEqual(
+            value["runtime_events"]["busy_periods"],
+            {
+                "recorded_starts": 0,
+                "terminal_categories": {
+                    "succeeded_event": 1,
+                    "failed_event": 0,
+                    "interrupted_event": 0,
+                },
+                "interpretation": (
+                    "Recorded session busy-period starts and terminal event categories only; "
+                    "they are not prompt or task outcomes and are not joined to turns."
+                ),
+            },
+        )
+        self.assertEqual(
             value["sessions"][0]["runtime_events"], {"aiobs.execution.succeeded": 1}
         )
 
@@ -1584,6 +1615,8 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result["invalid_timestamps"], 1)
         self.assertEqual(result["reply_before_ask"], 1)
         self.assertEqual(result["request_groups"], 7)
+        self.assertEqual(result["explicit_request_trace_groups"], 7)
+        self.assertIn("request-trace identity", result["identity"])
 
 
 class GeneratedQueryClient:

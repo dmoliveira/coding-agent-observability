@@ -620,6 +620,9 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 counts["matched_pairs"] += 1
                 durations.append(seconds)
     return {
+        "identity": (
+            "opaque adapter request-trace identity plus the exact source session ID"
+        ),
         "ask_observations": sum(
             row["name"] == dashboard_spec.PERMISSION_ASK for row in rows
         ),
@@ -627,6 +630,7 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
             row["name"] in dashboard_spec.PERMISSION_REPLIES for row in rows
         ),
         "request_groups": len(groups),
+        "explicit_request_trace_groups": len(groups),
         **{
             key: counts[key]
             for key in (
@@ -646,6 +650,65 @@ def permission_wait_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "coverage": "unknown; missing events, time-window boundaries and uncaptured requests are not measured",
         "interpretation": "Elapsed time from observed ask to reply, not active work or task outcome.",
+    }
+
+
+def start_time_populations(
+    populations: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Keep observed populations separate; no cross-population joins or sums."""
+    result: dict[str, Any] = {
+        "basis": "valid observation startTime in UTC",
+        "populations": {},
+        "interpretation": (
+            "Each population is independent and start-time bucketed. Counts are not "
+            "task outcomes or a common lifecycle cohort."
+        ),
+    }
+    for name, rows in populations.items():
+        daily: Counter[str] = Counter()
+        weekly: Counter[str] = Counter()
+        invalid = 0
+        for row in rows:
+            try:
+                date = timestamp(row.get("startTime")).date()
+            except ValueError:
+                invalid += 1
+                continue
+            year, week, _ = date.isocalendar()
+            daily[date.isoformat()] += 1
+            weekly[f"{year}-W{week:02d}"] += 1
+        result["populations"][name] = {
+            "observations": len(rows),
+            "without_valid_start_time": invalid,
+            "by_day_utc": [
+                {"day": day, "observations": count}
+                for day, count in sorted(daily.items())
+            ],
+            "by_iso_week_utc": [
+                {"week": week, "observations": count}
+                for week, count in sorted(weekly.items())
+            ],
+        }
+    return result
+
+
+def busy_period_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report event categories without pairing busy periods to turns or tasks."""
+    names = Counter(row["name"] for row in rows)
+    return {
+        "recorded_starts": names["aiobs.execution.started"],
+        "terminal_categories": {
+            "succeeded_event": names["aiobs.execution.succeeded"],
+            "failed_event": names["aiobs.execution.failed"],
+            "interrupted_event": sum(
+                names[name] for name in dashboard_spec.INTERRUPTED
+            ),
+        },
+        "interpretation": (
+            "Recorded session busy-period starts and terminal event categories only; "
+            "they are not prompt or task outcomes and are not joined to turns."
+        ),
     }
 
 
@@ -1089,11 +1152,21 @@ def build_report(
         },
         "linked_tools": linked_tool_report,
         "linked_retry_events": len(retries),
+        "start_time_populations": start_time_populations(
+            {
+                "root_turns": root_turns,
+                "linked_generations": generations,
+                "linked_tools": tools,
+                "linked_retries": retries,
+                "runtime_events": runtime_events,
+            }
+        ),
         "runtime_events": {
             "observations": len(runtime_events),
             "by_name": dict(
                 sorted(Counter(row["name"] for row in runtime_events).items())
             ),
+            "busy_periods": busy_period_summary(runtime_events),
             "compaction_terminal_observations": len(compaction_events),
             "compaction_reported_tokens": usage_summary(
                 compaction_events,
