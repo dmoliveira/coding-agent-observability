@@ -128,6 +128,49 @@ This adapter is a backend building block only: there is no HTTP endpoint, browse
 
 The normative metric schema, identity/outcome rules, cohort/statistical rules and atomic component registry live in `docs/specs/harness-metric-contracts.md` and `docs/specs/harness-metric-contracts.json`. The registry preserves all 82 family IDs and owners as 268 single-unit components. `planned` components are not collected or validated merely because they appear in the registry; existing pre-v1.1 outputs are marked `implemented` with legacy conformance, not as v1.2-validated. Check each component's source readiness and delivery evidence before making dashboard claims.
 
+## Existing-data milestone validation
+
+**Task:** `task_6308` · **Validation record:** 2026-11-30
+
+**Result:** the existing native dashboards and bounded operator report/query satisfy the repository's synthetic contract gates as useful existing-data views. This is not a live-deployment or browser-authorization certification.
+
+The validation used repository code, documentation, the pinned Langfuse v4.82.0 contract and synthetic fixtures only. No live Langfuse API, browser session, credential, trace/report content, live dashboard write, capture change, model call or evaluation was used.
+
+### Surface and navigation boundaries
+
+- The three visual dashboards remain native Langfuse resources: OpenCode runtime events, OpenCode operations, and models/project tools. Langfuse's authenticated project UI is the only supported visual navigation and trace/observation drill-through surface. Project membership does not isolate repositories or locations, and a trace link may reveal raw content. The deployed UI authorization behavior was not tested.
+- The report and query are operator-controlled JSON, not a private browser view. Querying does not expose an HTTP endpoint: cursors remain in-process, identifiers are opt-in, and output can still persist through stdout, logs or copy/paste. No custom renderer or public-site view is implemented or authorized.
+- Native ranked tool bars are explicitly project-wide and capped at 20 rows; the authenticated Observations table is the documented route to search its long tail. The linked-tool report returns each name from a successful bounded scan (up to 2,000 distinct names); exceeding that budget fails rather than silently truncating. Reaching the source cursor end does not establish complete capture.
+- Query drilldown is limited to an observed tool-name or model `contains` filter, a UTC half-open window of at most 90 days, and the selected source type. Search terms are limited to 256 UTF-8 bytes without control characters; pages omit identifiers by default and exclude observation input/output. Native-only filters are not implied to propagate to report/query results.
+
+### Coverage, timelines and model/time evidence
+
+- Reports identify the `langfuse-v2-observations` source and expected Langfuse 4.82.0 contract, schema version, `computed_at`, UTC from-inclusive/to-exclusive window, scope, coverage and limitations. The opt-in overview preserves the report window for drilldown and exposes scope, freshness and coverage. Missing capture completeness stays `unknown`; absent source watermarks stay null rather than being treated as fresh or complete.
+- `--include-identifiers` is required for private IDs and per-turn timelines. Timelines are ordered by observed start time and explicit ancestry, not proof of causality. Permission wait duration is calculated only for one ask and one reply with the same session, exact request-trace identity, valid timestamps and ask-before-reply ordering. Unmatched, ambiguous, invalid, mismatched-session and reversed cases remain separate; runtime-event capture coverage remains unknown.
+- Schema 1.0 remains the default. Opt-in schema 2.0 reports observed model candidates by source identity/model and UTC day/ISO week, with duration derived from valid source endpoints and missing/invalid cases retained. Purpose is unknown, not inferred; provider cost provenance/currency and output throughput remain unavailable. Native input/output usage categories can overlap, have no coverage denominator, and are not normalized shares; `totalCost` is not billing evidence.
+- Overview Q2, Q3, T4 and F3 cards remain unavailable with null values, unknown health and `no-target` objective state. Task outcomes, quality/resource tradeoffs and issue ranking stay unavailable. No missing or unsupported metric is represented as a measured zero.
+
+### Source/readiness ledger
+
+The authoritative snapshot is `docs/specs/harness-metric-contracts.json` (`aiobs.metric-contract.v1.2`): **82 families, 268 components; 227 planned/not-emitted, 39 implemented with legacy conformance, 2 explicitly unavailable/not-supported, and 0 validated**. This milestone does not advance any component's delivery state.
+
+| Components | Readiness / delivery state | Boundary |
+| --- | --- | --- |
+| `L4` reported token fields | `N/R`, implemented (legacy) | Existing report fields; not yet emitted as v1.2 metric instances. |
+| `Q2`, `Q3`, `T4`, `F3`; `C3`, `C8`, `C9` | Planned / not emitted | Required task evidence, classified outcomes, or independent delivery/freshness/queue sources are not present. |
+| `L5.inferred_cost` | Explicitly unavailable / not supported | Source does not separate reported from inferred cost. |
+| `L8.compaction_duration` | Explicitly unavailable / not supported | No stable compaction-operation identity supports unique start/terminal pairing. |
+
+The ledger's `validated` state still requires v1.2 metric instances and component-specific cohort, missingness, privacy and negative-path evidence; a dashboard, test pass or completed task alone does not meet that bar.
+
+### Named validation checks
+
+- `PYTHONPATH=tests python3 -m unittest test_agent_observability.DashboardTests test_agent_observability.ReportTests test_agent_observability.OverviewTests test_agent_observability.QueryTests -v` — 52 synthetic tests passed. This includes dashboard ownership/chart/source caveats, scoped tool coverage, observed timelines, permission pairing, model usage, overview freshness/no-target behavior, safe filters/cursor handling, fail-closed budgets and generated 100/10k/100k tool/model pages.
+- `python3 -m unittest discover -s tests -p 'test_metric_contracts.py' -v` — 9 tests passed, including the current delivery-ledger and component-readiness assertions.
+- `make check` — passed: Ruff lint/format checks, 226 Python tests, 13 global-instrumentation tests, 11 structural-event tests and 7 public-site tests.
+- `make site-build` — passed; built 11 allowlisted public-site files.
+- `git diff --check` — passed.
+
 ## Optional local-model judgments
 
 On macOS with LM Studio running on `127.0.0.1:1234` and LM Link offline, try three **synthetic** cases using the same default local model as the existing demo:
