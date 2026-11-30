@@ -96,10 +96,10 @@ An explicitly known value in one dimension does not fill another. If a run makes
 ### Source and test evidence reviewed
 
 - `integrations/opencode-global/prepare.js` and `integrations/opencode-global/index.js`: integrity-pinned `0.7.0` adapter patch, session/context and tool hooks, location-owned in-memory state, activation/disable boundaries, and generation recovery behavior.
-- `integrations/opencode-events/index.js`: explicit execution/compaction/permission event allowlist, location/workspace filtering, permission/reason enumeration, and best-effort bounded export.
+- `integrations/opencode-events/index.js`: explicit execution/compaction/permission event allowlist plus direct tool-hook attempt boundaries, location/workspace filtering, bounded export and payload redaction.
 - `scripts/integrations/agent_report.py`: selected observation fields and derived trace/report views; it reads emitted observations, not live runtime registries.
 - `docs/opencode.md` and `docs/agent-observability.md`: documented versions, plugin coverage, rich-trace disclosure, optional event limitations, and report/dashboard scope.
-- `integrations/opencode-global/test/instrumentation.test.js`, `integrations/opencode-events/test/events.test.js`, and `tests/test_agent_observability.py`: synthetic instrumentation, event filtering and report semantics. These tests do not provide a complete runtime capability catalog or prove coverage of every wrapper/MCP/background path.
+- `integrations/opencode-global/test/instrumentation.test.js`, `integrations/opencode-events/test/events.test.js`, and `tests/test_agent_observability.py`: synthetic instrumentation, tool-hook identity/status fixtures, event filtering and report semantics. These tests do not provide a complete runtime capability catalog or prove coverage of every wrapper/MCP/background path.
 
 ## Bounded synthetic source-probe results (2026-11-22)
 
@@ -139,7 +139,24 @@ The task-scoped probes used only temporary projects/configuration, synthetic mar
 - **C9 queue/export health:** the structural plugin has an internal 128-item queue and drops excess work with a generic warning; its 8192-entry dedupe map is also internal state. The code exports no queue-depth/capacity gauge, per-record drop count/identity, export-failure counter or epoch. Synthetic unit tests cover some failure/overflow behavior, not a complete loss ledger; C9 remains unavailable.
 - **Reset and loss:** a generic warning, successful local drain, plugin reload, or absent observation cannot establish how many eligible records were lost. No process epoch or independent counter reconciliation exists. Do not advance C3/C8/C9 delivery state based on these probes; their owning task and registry remain authoritative.
 
-**Future instrumentation proposal (not implemented):** add a separately authorized, versioned structural producer at the relevant OpenCode invocation/lifecycle boundaries. It should emit allowlisted source IDs, explicit parent/child links, source event time, producer epoch, terminal/result category, and per-stage counters/watermarks/health samples. It must exclude prompts, commands, arguments/results and raw errors; avoid nearest-time joins; and have synthetic tests for missing pages, restarts, duplicate IDs, failures, denial/cancellation, nested calls and child follow-up before any metric becomes available.
+**Remaining instrumentation proposal (not implemented):** beyond the direct tool-hook slice below, add separately authorized, versioned producers at OpenCode invocation/lifecycle boundaries that expose explicit parent/child links, source event time, producer epoch, terminal/result category, and per-stage counters/watermarks/health samples. They must exclude prompts, commands, arguments/results and raw errors; avoid nearest-time joins; and have synthetic tests for missing pages, restarts, duplicate IDs, failures, denial/cancellation, nested calls and child follow-up before any metric becomes available.
+
+## Direct tool-hook attempt slice (2026-11-30)
+
+The optional structural plugin now observes `ctx.tool.hook("execute.before"|"execute.after")` using the pinned OpenCode Promise plugin contract. In v2.2.5, those hook records provide `sessionID`, `messageID`, tool-call `id`, and after-hook `status` (`completed` or `error`); they do not provide a general logical-operation ID, parent-attempt link, source timestamp, or result taxonomy. The `Tool.Error` details and tool `input`/`result` payloads are not read for export.
+
+For each observed hook, the producer emits a content-free event with:
+
+- source namespace/version, plugin-observation timestamp and `clock_uncertainty=unknown`;
+- project-keyed HMAC pseudonyms for session, message envelope, attempt, and generated phase event IDs, additionally scoped internally to the location; raw IDs and paths are not exported;
+- `execution_state=queued` at the before hook and `terminal` at the after hook, plus the allowlisted source `completed`/`error` status;
+- a missing after-hook status is marked missing, while an unrecognized status is marked unknown without retaining its raw value;
+- `result=unknown` with an explicit reason. A tool completion/error is not accepted task output; expected-negative, application-error, timeout, policy-block, cancellation and acceptance categories are not inferred;
+- explicit unavailability for an admission ID, logical-operation ID, and parent-attempt link. The source message envelope is not treated as a task or parent tool call; the after-hook's generated event ID is marked as a terminal-event identity, not a source-issued terminal ID.
+
+IDs remain stable only while the private project key, source version, and location are unchanged; key rotation creates a distinct pseudonym namespace. The timestamp is when this plugin observes the hook, not a source event timestamp or a duration. Missing after-hooks remain unresolved; they do not mean failure, success, timeout or cancellation. These events do not advance any metric delivery state.
+
+The synthetic unit fixtures cover completed/error/unknown statuses, async completion order, duplicate plugin instances, colliding source IDs across locations, and content redaction. The current local CLI is OpenCode v2.4.2; runtime smoke evidence must name that version separately from the v2.2.5 pinned source contract and does not certify another deployed runtime. Direct synthetic tool-hook coverage does not prove Code Mode/nested parentage, MCP catalog or server-side behavior, parallel fan-out, shell descendants, background completion, policy denial before the hook, or busy-period-to-call correlation. Those paths remain opaque/unavailable until a version-matched source and runtime probe establishes stable identities and explicit links.
 
 ## Synthetic contract cases
 
