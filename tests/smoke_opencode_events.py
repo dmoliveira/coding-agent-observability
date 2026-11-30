@@ -69,6 +69,13 @@ def spans() -> tuple[list[dict], list[bytes]]:
 
 
 def run() -> None:
+    version = subprocess.run(
+        ["opencode", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.strip()
     collector, model = fixture.server(Collector), fixture.server(fixture.Model)
     try:
         with tempfile.TemporaryDirectory(prefix="aiobs-events-sandbox-") as tmp:
@@ -174,12 +181,61 @@ def run() -> None:
             while time.monotonic() < deadline and not {
                 "aiobs.execution.started",
                 "aiobs.execution.succeeded",
+                "aiobs.tool.attempt.before",
+                "aiobs.tool.attempt.after",
             } <= {span.get("name") for span in spans()[0]}:
                 time.sleep(0.1)
             captured, raw = spans()
             names = {span.get("name") for span in captured}
-            assert {"aiobs.execution.started", "aiobs.execution.succeeded"} <= names, (
-                names
+            assert {
+                "aiobs.execution.started",
+                "aiobs.execution.succeeded",
+                "aiobs.tool.attempt.before",
+                "aiobs.tool.attempt.after",
+            } <= names, names
+            attempts = [
+                span
+                for span in captured
+                if span.get("name", "").startswith("aiobs.tool.attempt.")
+            ]
+            assert len(attempts) == 2, attempts
+            before_attempt = next(
+                span for span in attempts if span["name"] == "aiobs.tool.attempt.before"
+            )
+            after_attempt = next(
+                span for span in attempts if span["name"] == "aiobs.tool.attempt.after"
+            )
+            before_attrs = {
+                item["key"]: item["value"].get("stringValue")
+                for item in before_attempt.get("attributes", [])
+            }
+            after_attrs = {
+                item["key"]: item["value"].get("stringValue")
+                for item in after_attempt.get("attributes", [])
+            }
+            assert before_attempt["traceId"] == after_attempt["traceId"]
+            assert (
+                before_attrs["aiobs.operation.attempt_id"]
+                == after_attrs["aiobs.operation.attempt_id"]
+            )
+            assert before_attrs["aiobs.operation.execution_state"] == "queued"
+            assert after_attrs["aiobs.operation.execution_state"] == "terminal"
+            assert after_attrs["aiobs.operation.source_status"] == "completed"
+            assert after_attrs["aiobs.operation.result"] == "unknown"
+            assert (
+                after_attrs["aiobs.operation.admission_id.availability"]
+                == "unavailable"
+            )
+            assert (
+                after_attrs["aiobs.operation.logical_id.availability"] == "unavailable"
+            )
+            assert (
+                before_attrs["aiobs.operation.terminal_event_id.availability"]
+                == "unavailable"
+            )
+            assert (
+                after_attrs["aiobs.operation.terminal_event_id"]
+                == after_attrs["aiobs.operation.event_id"]
             )
             assert b"SYNTHETIC_PROMPT" not in b"".join(raw)
             assert b"SYNTHETIC_TOOL_CONTENT" not in b"".join(raw)
@@ -232,7 +288,7 @@ def run() -> None:
                 "disconnected structural plugin exported events"
             )
             print(
-                "PASS: structural plugin installs beside tracing, exports content-free events, and disconnects without disabling tracing"
+                f"PASS: OpenCode {version}; structural tool hooks export content-free attempt boundaries and disconnect without disabling tracing"
             )
     finally:
         for instance in (collector, model):

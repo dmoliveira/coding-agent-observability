@@ -1,5 +1,5 @@
 /** Optional structural OpenCode events. No prompt, tool output or error text is exported. */
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 const environment = "ai-observatory-opencode-events";
+const producerVersion = "0.2.0";
 const types = [
   "session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
   "session.compaction.started", "session.compaction.ended", "session.compaction.failed",
@@ -16,6 +17,7 @@ const types = [
 const seenKey = Symbol.for("ai-observatory.structural-events.seen.v1");
 const identifier = /^[A-Za-z0-9_-]{1,160}$/;
 const permissionIdentifier = /^per[A-Za-z0-9_-]{1,157}$/;
+const sourceVersionPattern = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const attribute = (key, value) => ({ key, value: { stringValue: value } });
 
@@ -96,6 +98,124 @@ export function encodeEvent(event) {
   }] };
 }
 
+function safeSourceVersion(value) {
+  return typeof value === "string" && sourceVersionPattern.test(value) ? value : "unknown";
+}
+
+function keyedIdentity(key, purpose, location, ...ids) {
+  if (typeof key !== "string" || !key || typeof location?.directory !== "string" || !location.directory) return null;
+  return createHmac("sha256", key)
+    .update(JSON.stringify([
+      `aiobs.${purpose}.v1`,
+      location.directory,
+      location.workspaceID ?? null,
+      ...ids,
+    ]))
+    .digest("hex");
+}
+
+/** Encode only the pinned tool-hook identities and allowlisted execution status. */
+export function encodeToolHook(phase, event, options = {}) {
+  if (!["before", "after"].includes(phase) || !event || typeof event !== "object") return null;
+  const session = event.sessionID;
+  const message = event.messageID;
+  const call = event.id;
+  const { key, location } = options;
+  const sourceVersion = safeSourceVersion(options.sourceVersion);
+  const observedAt = options.observedAt ?? Date.now();
+  if (![session, message, call].every((value) => typeof value === "string" && identifier.test(value))) return null;
+  if (!Number.isSafeInteger(observedAt) || observedAt <= 0) return null;
+
+  const sourceNamespace = `opencode.${sourceVersion}.tool.execute`;
+  const sessionId = keyedIdentity(key, "session", location, sourceNamespace, session);
+  const envelopeId = keyedIdentity(key, "operation.envelope", location, sourceNamespace, session, message);
+  const attemptId = keyedIdentity(key, "operation.attempt", location, sourceNamespace, session, message, call);
+  const eventId = keyedIdentity(key, `operation.event.${phase}`, location, sourceNamespace, session, message, call);
+  if (!sessionId || !envelopeId || !attemptId || !eventId) return null;
+
+  const traceId = envelopeId.slice(0, 32);
+  const spanId = eventId.slice(0, 16);
+  if (/^0+$/.test(traceId) || /^0+$/.test(spanId)) return null;
+  const state = phase === "before" ? "queued" : "terminal";
+  const attributes = [
+    attribute("langfuse.observation.type", "event"),
+    attribute("session.id", sessionId),
+    attribute("langfuse.trace.name", "OpenCode tool attempt"),
+    attribute("aiobs.source.namespace", sourceNamespace),
+    attribute("aiobs.source.version", sourceVersion),
+    attribute("aiobs.producer.version", producerVersion),
+    attribute("aiobs.operation.kind", "tool_attempt"),
+    attribute("aiobs.operation.event_id", eventId),
+    attribute("aiobs.operation.envelope_id", envelopeId),
+    attribute("aiobs.operation.attempt_id", attemptId),
+    attribute("aiobs.operation.admission_id.availability", "unavailable"),
+    attribute("aiobs.operation.admission_id.reason", "source_did_not_supply"),
+    attribute("aiobs.operation.logical_id.availability", "unavailable"),
+    attribute("aiobs.operation.logical_id.reason", "source_did_not_supply"),
+    attribute("aiobs.operation.parent_attempt_id.availability", "unavailable"),
+    attribute("aiobs.operation.parent_attempt_id.reason", "source_did_not_supply"),
+    ...(phase === "before" ? [
+      attribute("aiobs.operation.terminal_event_id.availability", "unavailable"),
+      attribute("aiobs.operation.terminal_event_id.reason", "terminal_hook_not_observed"),
+    ] : [
+      attribute("aiobs.operation.terminal_event_id", eventId),
+    ]),
+    attribute("aiobs.operation.hook_phase", phase),
+    attribute("aiobs.operation.execution_state", state),
+    attribute("aiobs.operation.result", "unknown"),
+    attribute("aiobs.operation.result_reason", phase === "before"
+      ? "attempt_not_terminal"
+      : "tool_specific_result_contract_missing"),
+    attribute("aiobs.operation.timestamp_basis", "plugin_hook_observed_at"),
+    attribute("aiobs.operation.clock_uncertainty", "unknown"),
+  ];
+  if (phase === "after") {
+    if (["completed", "error"].includes(event.status)) {
+      attributes.push(
+        attribute("aiobs.operation.source_status", event.status),
+        attribute("aiobs.operation.source_status.availability", "reported"),
+      );
+    } else if (event.status === undefined) {
+      attributes.push(
+        attribute("aiobs.operation.source_status.availability", "missing"),
+        attribute("aiobs.operation.source_status.reason", "source_field_missing"),
+      );
+    } else {
+      attributes.push(
+        attribute("aiobs.operation.source_status", "unknown"),
+        attribute("aiobs.operation.source_status.availability", "unknown"),
+        attribute("aiobs.operation.source_status.reason", "unsupported_source_value"),
+      );
+    }
+  }
+
+  const nanos = String(BigInt(observedAt) * 1_000_000n);
+  return {
+    eventId,
+    payload: {
+      resourceSpans: [{
+        resource: { attributes: [
+          attribute("service.name", "ai-observatory-structural-events"),
+          attribute("langfuse.environment", environment),
+        ] },
+        scopeSpans: [{
+          scope: { name: "ai-observatory.opencode-tool-attempts", version: producerVersion },
+          spans: [{
+            traceId,
+            spanId,
+            name: `aiobs.tool.attempt.${phase}`,
+            kind: 1,
+            startTimeUnixNano: nanos,
+            endTimeUnixNano: nanos,
+            attributes,
+            status: {},
+          }],
+        }],
+      }],
+    },
+  };
+}
+
 function send(config, body, setRequest) {
   return new Promise((resolve) => {
     const url = new URL("/api/public/otel/v1/traces", config.baseUrl);
@@ -130,15 +250,26 @@ function send(config, body, setRequest) {
   });
 }
 
+function sameLocation(left, right) {
+  return left?.directory === right?.directory &&
+    (left?.workspaceID ?? null) === (right?.workspaceID ?? null);
+}
+
+async function belongsToLocation(ctx, sessionID) {
+  if (!ctx.location?.directory || typeof sessionID !== "string") return false;
+  try {
+    const session = await ctx.session.get({ sessionID });
+    return sameLocation(ctx.location, session?.location);
+  } catch {
+    return false;
+  }
+}
+
 async function belongs(ctx, event) {
   const own = ctx.location;
   if (!own?.directory) return false;
-  let location = event.location;
-  if (!location?.directory) {
-    try { location = (await ctx.session.get({ sessionID: event.data.sessionID })).location; }
-    catch { return false; }
-  }
-  return location?.directory === own.directory && (location.workspaceID ?? null) === (own.workspaceID ?? null);
+  if (event.location?.directory) return sameLocation(own, event.location);
+  return belongsToLocation(ctx, event.data?.sessionID);
 }
 
 export async function activate(ctx, options = {}) {
@@ -158,20 +289,22 @@ export async function activate(ctx, options = {}) {
   const abort = new AbortController();
   const seen = globalThis[seenKey] instanceof Map ? globalThis[seenKey] : (globalThis[seenKey] = new Map());
   const queue = [];
+  const registrations = [];
+  const locationScope = JSON.stringify([ctx.location.directory, ctx.location.workspaceID ?? null]);
   let stopped = false;
   let closing = false;
   let draining = false;
   let queueFullReported = false;
   let drainPromise = Promise.resolve();
   let activeRequest;
-  const enqueue = (event, payload) => {
-    if (stopped || closing || seen.has(event.id)) return;
+  const enqueue = (dedupeKey, payload) => {
+    if (stopped || closing || seen.has(dedupeKey)) return;
     if (queue.length >= 128) {
       if (!queueFullReported) console.warn("[AI Observatory] Structural event queue is full; events may be missing.");
       queueFullReported = true;
       return;
     }
-    seen.set(event.id, true);
+    seen.set(dedupeKey, true);
     if (seen.size > 8192) seen.delete(seen.keys().next().value);
     queue.push(payload);
     if (!draining) drainPromise = drain().catch(() => { if (!stopped) console.warn("[AI Observatory] Structural event export failed; events may be missing."); });
@@ -203,7 +336,7 @@ export async function activate(ctx, options = {}) {
         for await (const event of ctx.event.subscribe({ signal: abort.signal, types })) {
           try {
             const payload = encodeEvent(event);
-            if (payload && await belongs(ctx, event)) enqueue(event, payload);
+            if (payload && await belongs(ctx, event)) enqueue(`${locationScope}\0event\0${event.id}`, payload);
           } catch { console.warn("[AI Observatory] A structural event could not be recorded."); }
         }
       } catch { /* The stream is retried after a bounded pause. */ }
@@ -213,12 +346,48 @@ export async function activate(ctx, options = {}) {
       }
     }
   })();
+  const disposeToolHooks = async () => {
+    await Promise.allSettled(registrations.map((registration) =>
+      Promise.resolve().then(() => registration.dispose())));
+    registrations.length = 0;
+  };
+  if (typeof ctx.tool?.hook === "function") {
+    try {
+      for (const phase of ["before", "after"]) {
+        const registration = await ctx.tool.hook(`execute.${phase}`, async (event) => {
+          if (stopped || closing) return;
+          try {
+            const encoded = encodeToolHook(phase, event, {
+              key: config.secretKey,
+              location: ctx.location,
+              sourceVersion: ctx.app?.version,
+            });
+            if (encoded && await belongsToLocation(ctx, event.sessionID)) {
+              enqueue(`${locationScope}\0tool\0${encoded.eventId}`, encoded.payload);
+            }
+          } catch {
+            console.warn("[AI Observatory] A tool attempt event could not be recorded.");
+          }
+        });
+        if (!registration || typeof registration.dispose !== "function") {
+          throw new Error("Tool hook registration is unavailable");
+        }
+        registrations.push(registration);
+      }
+    } catch {
+      await disposeToolHooks();
+      console.warn("[AI Observatory] Tool attempt capture is unavailable for this OpenCode version.");
+    }
+  } else {
+    console.warn("[AI Observatory] Tool attempt capture is unavailable for this OpenCode version.");
+  }
   const boundedWait = (promise, milliseconds) => new Promise((resolve) => {
     const timer = setTimeout(resolve, milliseconds);
     void promise.then(() => { clearTimeout(timer); resolve(); }, () => { clearTimeout(timer); resolve(); });
   });
   return async () => {
     closing = true;
+    await disposeToolHooks();
     abort.abort();
     await boundedWait(events, 1000);
     await boundedWait(drainPromise, 5000);

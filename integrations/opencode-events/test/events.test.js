@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { activate, encodeEvent, validateConfig } from "../index.js";
+import { activate, encodeEvent, encodeToolHook, validateConfig } from "../index.js";
 
 const seenKey = Symbol.for("ai-observatory.structural-events.seen.v1");
 const base = { id: "evt_synthetic", created: 1795100000000, type: "session.execution.succeeded",
@@ -16,11 +16,17 @@ const base = { id: "evt_synthetic", created: 1795100000000, type: "session.execu
 
 function context(directory = "/synthetic/project") {
   const queue = [];
+  const hooks = new Map();
   let wake = () => {};
   return {
     ctx: {
       location: { directory },
+      app: { version: "v2.2.5" },
       session: { get: async () => ({ location: { directory } }) },
+      tool: { async hook(name, callback) {
+        hooks.set(name, callback);
+        return { dispose: async () => hooks.delete(name) };
+      } },
       event: { async *subscribe({ signal }) {
         signal.addEventListener("abort", () => wake(), { once: true });
         while (!signal.aborted) {
@@ -30,7 +36,25 @@ function context(directory = "/synthetic/project") {
       } },
     },
     push(event) { queue.push(event); wake(); },
+    hooks,
   };
+}
+
+const toolHook = {
+  sessionID: "ses_synthetic",
+  messageID: "msg_synthetic",
+  id: "call_synthetic",
+  tool: "SYNTHETIC_TOOL_NAME",
+  agent: "SYNTHETIC_AGENT",
+  input: { marker: "SYNTHETIC_SECRET" },
+};
+
+function hookSpan(encoded) {
+  return encoded.payload.resourceSpans[0].scopeSpans[0].spans[0];
+}
+
+function spanAttributes(span) {
+  return Object.fromEntries(span.attributes.map((item) => [item.key, item.value.stringValue]));
 }
 
 async function until(predicate) {
@@ -64,6 +88,91 @@ test("only allowed structural fields survive encoding", () => {
   assert.equal(absent.resourceSpans[0].scopeSpans[0].spans[0].attributes.some((item) => item.key === "langfuse.observation.usage_details"), false);
   const execution = encodeEvent({ ...base, data: { ...base.data, tokens: { input: 100 } } });
   assert.equal(execution.resourceSpans[0].scopeSpans[0].spans[0].attributes.some((item) => item.key === "langfuse.observation.usage_details"), false);
+});
+
+test("tool hooks preserve typed envelope and attempt identities without inferring results", () => {
+  const options = {
+    key: "sk-lf-synthetic",
+    location: { directory: "/synthetic/project", workspaceID: "wsp_synthetic" },
+    sourceVersion: "v2.2.5",
+    observedAt: 1795100000000,
+  };
+  const before = encodeToolHook("before", toolHook, options);
+  const completed = encodeToolHook("after", {
+    ...toolHook,
+    status: "completed",
+    result: { output: "SYNTHETIC_SECRET" },
+  }, options);
+  assert.ok(before);
+  assert.ok(completed);
+  assert.equal(JSON.stringify(encodeToolHook("before", toolHook, options)), JSON.stringify(before));
+
+  const start = hookSpan(before);
+  const finish = hookSpan(completed);
+  const startAttributes = spanAttributes(start);
+  const finishAttributes = spanAttributes(finish);
+  assert.equal(start.name, "aiobs.tool.attempt.before");
+  assert.equal(finish.name, "aiobs.tool.attempt.after");
+  assert.equal(start.traceId, finish.traceId);
+  assert.notEqual(start.spanId, finish.spanId);
+  assert.equal(startAttributes["aiobs.operation.envelope_id"], finishAttributes["aiobs.operation.envelope_id"]);
+  assert.equal(startAttributes["aiobs.operation.attempt_id"], finishAttributes["aiobs.operation.attempt_id"]);
+  assert.equal(startAttributes["aiobs.operation.execution_state"], "queued");
+  assert.equal(finishAttributes["aiobs.operation.execution_state"], "terminal");
+  assert.equal(startAttributes["aiobs.operation.result"], "unknown");
+  assert.equal(startAttributes["aiobs.operation.result_reason"], "attempt_not_terminal");
+  assert.equal(finishAttributes["aiobs.operation.result"], "unknown");
+  assert.equal(finishAttributes["aiobs.operation.result_reason"], "tool_specific_result_contract_missing");
+  assert.equal(finishAttributes["aiobs.operation.source_status"], "completed");
+  assert.equal(startAttributes["aiobs.operation.admission_id.availability"], "unavailable");
+  assert.equal(finishAttributes["aiobs.operation.admission_id.availability"], "unavailable");
+  assert.equal(startAttributes["aiobs.operation.terminal_event_id.availability"], "unavailable");
+  assert.equal(finishAttributes["aiobs.operation.terminal_event_id"], finishAttributes["aiobs.operation.event_id"]);
+  assert.equal(finishAttributes["aiobs.operation.logical_id.availability"], "unavailable");
+  assert.equal(finishAttributes["aiobs.operation.parent_attempt_id.availability"], "unavailable");
+  assert.equal(finishAttributes["aiobs.source.namespace"], "opencode.v2.2.5.tool.execute");
+
+  const failed = encodeToolHook("after", {
+    ...toolHook,
+    status: "error",
+    error: { message: "SYNTHETIC_PRIVATE_ERROR" },
+  }, options);
+  const unknown = encodeToolHook("after", { ...toolHook, status: "future-status" }, options);
+  const missing = encodeToolHook("after", toolHook, options);
+  assert.equal(spanAttributes(hookSpan(failed))["aiobs.operation.source_status"], "error");
+  assert.equal(spanAttributes(hookSpan(failed))["aiobs.operation.result"], "unknown");
+  assert.equal(spanAttributes(hookSpan(failed))["aiobs.operation.source_status.availability"], "reported");
+  assert.equal(spanAttributes(hookSpan(unknown))["aiobs.operation.source_status"], "unknown");
+  assert.equal(spanAttributes(hookSpan(unknown))["aiobs.operation.source_status.availability"], "unknown");
+  assert.equal(spanAttributes(hookSpan(missing))["aiobs.operation.source_status.availability"], "missing");
+  assert.equal("aiobs.operation.source_status" in spanAttributes(hookSpan(missing)), false);
+  for (const encoded of [before, completed, failed, unknown, missing]) {
+    const serialized = JSON.stringify(encoded.payload);
+    assert.doesNotMatch(serialized, /SYNTHETIC_SECRET|SYNTHETIC_PRIVATE_ERROR|SYNTHETIC_TOOL_NAME|SYNTHETIC_AGENT/);
+    assert.doesNotMatch(serialized, /ses_synthetic|msg_synthetic|call_synthetic|\/synthetic\/project|sk-lf-synthetic/);
+  }
+
+  const secondCall = encodeToolHook("before", { ...toolHook, id: "call_second" }, options);
+  assert.equal(hookSpan(secondCall).traceId, start.traceId);
+  assert.notEqual(
+    spanAttributes(hookSpan(secondCall))["aiobs.operation.attempt_id"],
+    startAttributes["aiobs.operation.attempt_id"],
+  );
+  assert.equal(spanAttributes(hookSpan(secondCall))["aiobs.operation.parent_attempt_id.availability"], "unavailable");
+
+  const otherLocation = encodeToolHook("before", toolHook, {
+    ...options,
+    location: { directory: "/synthetic/other", workspaceID: "wsp_synthetic" },
+  });
+  assert.notEqual(hookSpan(otherLocation).traceId, start.traceId);
+  assert.notEqual(
+    spanAttributes(hookSpan(otherLocation))["aiobs.operation.attempt_id"],
+    startAttributes["aiobs.operation.attempt_id"],
+  );
+  assert.equal(encodeToolHook("before", { ...toolHook, id: "invalid/id" }, options), null);
+  assert.equal(encodeToolHook("after", { ...toolHook, messageID: undefined }, options), null);
+  assert.equal(encodeToolHook("after", toolHook, { ...options, key: "" }), null);
+  assert.equal(encodeToolHook("after", toolHook, { ...options, observedAt: 0 }), null);
 });
 
 test("private destinations require exact loopback or HTTPS tailnet origin", () => {
@@ -113,11 +222,75 @@ test("event subscription filters location and deduplicates across plugin instanc
   first.push({ ...base, id: "evt_wrong_location", location: { directory: "/other" } });
   first.push(base);
   second.push(base);
-  await until(() => requests.length === 1);
+  await Promise.all([
+    first.hooks.get("execute.before")(toolHook),
+    first.hooks.get("execute.after")({ ...toolHook, status: "completed" }),
+    second.hooks.get("execute.before")(toolHook),
+    second.hooks.get("execute.after")({ ...toolHook, status: "completed" }),
+  ]);
+  await until(() => requests.length === 3);
   await delay(100);
-  assert.equal(requests.length, 1);
-  assert.doesNotMatch(requests[0].body, /SYNTHETIC_SECRET|evt_wrong_location/);
-  assert.match(requests[0].headers.authorization, /^Basic /);
+  assert.equal(requests.length, 3);
+  const spans = requests.flatMap((request) => JSON.parse(request.body).resourceSpans
+    .flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans)));
+  const toolSpans = spans.filter((span) => span.name.startsWith("aiobs.tool.attempt."));
+  assert.deepEqual(toolSpans.map((span) => span.name).sort(), ["aiobs.tool.attempt.after", "aiobs.tool.attempt.before"]);
+  assert.equal(spanAttributes(toolSpans[0])["aiobs.operation.attempt_id"],
+    spanAttributes(toolSpans[1])["aiobs.operation.attempt_id"]);
+  assert.ok(requests.every((request) => !/SYNTHETIC_SECRET|evt_wrong_location/.test(request.body)));
+  assert.doesNotMatch(JSON.stringify(toolSpans), /ses_synthetic|msg_synthetic|call_synthetic|SYNTHETIC_TOOL_NAME/);
+  assert.ok(requests.every((request) => /^Basic /.test(request.headers.authorization)));
+  await firstStop();
+  await secondStop();
+  assert.equal(first.hooks.size, 0);
+  assert.equal(second.hooks.size, 0);
+});
+
+test("tool hook terminal identities survive async completion order and location collisions", async (t) => {
+  delete globalThis[seenKey];
+  const requests = [];
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      requests.push(JSON.parse(Buffer.concat(chunks).toString()));
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const config = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: `http://127.0.0.1:${server.address().port}` };
+  const first = context("/synthetic/location-a");
+  const second = context("/synthetic/location-b");
+  const firstStop = await activate(first.ctx, { readConfig: async () => config });
+  const secondStop = await activate(second.ctx, { readConfig: async () => config });
+  await Promise.all([
+    first.hooks.get("execute.before")(toolHook),
+    second.hooks.get("execute.before")(toolHook),
+  ]);
+  await second.hooks.get("execute.after")({ ...toolHook, status: "error", error: { message: "SYNTHETIC_PRIVATE_ERROR" } });
+  await first.hooks.get("execute.after")({ ...toolHook, status: "completed", result: { output: "SYNTHETIC_SECRET" } });
+  await until(() => requests.length === 4);
+
+  const spans = requests.flatMap((request) => request.resourceSpans
+    .flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans)));
+  const byTrace = new Map();
+  for (const span of spans) {
+    const current = byTrace.get(span.traceId) ?? [];
+    current.push(span);
+    byTrace.set(span.traceId, current);
+  }
+  assert.equal(byTrace.size, 2);
+  for (const traceSpans of byTrace.values()) {
+    assert.deepEqual(traceSpans.map((span) => span.name).sort(), ["aiobs.tool.attempt.after", "aiobs.tool.attempt.before"]);
+    const attrs = traceSpans.map(spanAttributes);
+    assert.equal(attrs[0]["aiobs.operation.attempt_id"], attrs[1]["aiobs.operation.attempt_id"]);
+    assert.notEqual(attrs[0]["aiobs.operation.event_id"], attrs[1]["aiobs.operation.event_id"]);
+    assert.equal(attrs[1]["aiobs.operation.result"], "unknown");
+  }
+  const serialized = JSON.stringify(requests);
+  assert.doesNotMatch(serialized, /SYNTHETIC_SECRET|SYNTHETIC_PRIVATE_ERROR|\/synthetic\/location|ses_synthetic|msg_synthetic|call_synthetic/);
   await firstStop();
   await secondStop();
 });
