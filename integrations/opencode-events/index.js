@@ -1,5 +1,5 @@
 /** Optional structural OpenCode events. No prompt, tool output or error text is exported. */
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
@@ -20,6 +20,7 @@ const permissionIdentifier = /^per[A-Za-z0-9_-]{1,157}$/;
 const sourceVersionPattern = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const attribute = (key, value) => ({ key, value: { stringValue: value } });
+const counter = (key, value) => attribute(key, String(value));
 
 export function validateConfig(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -216,6 +217,50 @@ export function encodeToolHook(phase, event, options = {}) {
   };
 }
 
+/** Encode scalar producer health only; it is deliberately outside the structural queue. */
+export function encodeHealthSnapshot(snapshot, options = {}) {
+  const { key, observedAt = Date.now() } = options;
+  if (!snapshot || typeof snapshot !== "object" || typeof key !== "string" || !key ||
+    !identifier.test(snapshot.epoch ?? "") || !Number.isSafeInteger(observedAt) || observedAt <= 0) return null;
+  const numeric = ["queue_depth", "queue_capacity", "queue_admitted", "queue_dropped",
+    "unique_emitted", "export_succeeded", "export_failed", "unflushed"];
+  if (!numeric.every((name) => Number.isSafeInteger(snapshot[name]) && snapshot[name] >= 0)) return null;
+  if (!["active", "disconnected", "stopped"].includes(snapshot.connection_state)) return null;
+  const identity = (purpose, length) => createHmac("sha256", key)
+    .update(JSON.stringify([`aiobs.producer-health.v1.${purpose}`, snapshot.epoch, snapshot.sequence]))
+    .digest("hex").slice(0, length);
+  const traceId = identity("trace", 32);
+  const spanId = identity("span", 16);
+  if (/^0+$/.test(traceId) || /^0+$/.test(spanId)) return null;
+  const attributes = [
+    attribute("langfuse.observation.type", "event"),
+    attribute("langfuse.trace.name", "AI Observatory producer health"),
+    attribute("aiobs.health.kind", "producer_delivery"),
+    attribute("aiobs.producer.version", producerVersion),
+    attribute("aiobs.producer.epoch", snapshot.epoch),
+    attribute("aiobs.producer.connection_state", snapshot.connection_state),
+    ...numeric.map((name) => counter(`aiobs.producer.${name}`, snapshot[name])),
+  ];
+  for (const name of ["last_heartbeat_ms", "last_export_success_ms", "disconnect_started_ms",
+    "last_disconnect_started_ms", "last_disconnect_ended_ms"]) {
+    if (snapshot[name] === null) attributes.push(attribute(`aiobs.producer.${name}.availability`, "unavailable"));
+    else if (Number.isSafeInteger(snapshot[name]) && snapshot[name] > 0) attributes.push(counter(`aiobs.producer.${name}`, snapshot[name]));
+    else return null;
+  }
+  if (snapshot.last_disconnect_started_ms !== null && snapshot.last_disconnect_ended_ms !== null &&
+    snapshot.last_disconnect_ended_ms < snapshot.last_disconnect_started_ms) return null;
+  const nanos = String(BigInt(observedAt) * 1_000_000n);
+  return {
+    resourceSpans: [{ resource: { attributes: [
+      attribute("service.name", "ai-observatory-producer-health"),
+      attribute("langfuse.environment", environment),
+    ] }, scopeSpans: [{ scope: { name: "ai-observatory.producer-health", version: producerVersion },
+      spans: [{ traceId, spanId, name: "aiobs.producer.health", kind: 1,
+        startTimeUnixNano: nanos, endTimeUnixNano: nanos, attributes, status: {} }],
+    }] }],
+  };
+}
+
 function send(config, body, setRequest) {
   return new Promise((resolve) => {
     const url = new URL("/api/public/otel/v1/traces", config.baseUrl);
@@ -297,16 +342,81 @@ export async function activate(ctx, options = {}) {
   let queueFullReported = false;
   let drainPromise = Promise.resolve();
   let activeRequest;
+  let structuralInFlight = 0;
+  const health = {
+    epoch: randomBytes(16).toString("hex"),
+    sequence: 0,
+    queue_admitted: 0,
+    queue_dropped: 0,
+    unique_emitted: 0,
+    export_succeeded: 0,
+    export_failed: 0,
+    connection_state: "active",
+    disconnect_started_ms: null,
+    last_disconnect_started_ms: null,
+    last_disconnect_ended_ms: null,
+    last_heartbeat_ms: null,
+    last_export_success_ms: null,
+  };
+  let healthTimer;
+  let healthPublishing = false;
+  let healthPending = false;
+  const healthRequests = new Set();
+  const healthSnapshot = (unflushed = queue.length + structuralInFlight) => ({
+    ...health,
+    sequence: health.sequence++,
+    queue_depth: queue.length,
+    queue_capacity: 128,
+    unflushed,
+  });
+  const publishHealth = () => {
+    healthTimer = undefined;
+    if (healthPublishing) {
+      healthPending = true;
+      return;
+    }
+    if (stopped) return;
+    healthPublishing = true;
+    health.last_heartbeat_ms = Date.now();
+    const payload = encodeHealthSnapshot(healthSnapshot(), { key: config.secretKey });
+    if (!payload) {
+      healthPublishing = false;
+      return;
+    }
+    let request;
+    void send(config, payload, (value) => {
+      request = value;
+      healthRequests.add(value);
+    })
+      .catch(() => false)
+      .finally(() => {
+        if (request) healthRequests.delete(request);
+        healthPublishing = false;
+        if (healthPending && !stopped) {
+          healthPending = false;
+          scheduleHealth();
+        }
+      });
+  };
+  const scheduleHealth = () => {
+    if (!healthTimer && !stopped) healthTimer = setTimeout(publishHealth, 250);
+  };
+  const healthHeartbeat = setInterval(scheduleHealth, 60_000);
+  scheduleHealth();
   const enqueue = (dedupeKey, payload) => {
     if (stopped || closing || seen.has(dedupeKey)) return;
     if (queue.length >= 128) {
       if (!queueFullReported) console.warn("[AI Observatory] Structural event queue is full; events may be missing.");
       queueFullReported = true;
+      health.queue_dropped++;
+      scheduleHealth();
       return;
     }
     seen.set(dedupeKey, true);
     if (seen.size > 8192) seen.delete(seen.keys().next().value);
     queue.push(payload);
+    health.queue_admitted++;
+    scheduleHealth();
     if (!draining) drainPromise = drain().catch(() => { if (!stopped) console.warn("[AI Observatory] Structural event export failed; events may be missing."); });
   };
   const drain = async () => {
@@ -317,9 +427,19 @@ export async function activate(ctx, options = {}) {
         const payload = queue.shift();
         queueFullReported = false;
         let ok = false;
+        structuralInFlight++;
         try { ok = await send(config, payload, (request) => { activeRequest = request; }); }
         catch { /* Failed sends must not prevent the remaining queue from draining. */ }
-        finally { activeRequest = undefined; }
+        finally {
+          structuralInFlight--;
+          activeRequest = undefined;
+        }
+        health.unique_emitted++;
+        if (ok) {
+          health.export_succeeded++;
+          health.last_export_success_ms = Date.now();
+        } else health.export_failed++;
+        scheduleHealth();
         if (!ok && !stopped) console.warn("[AI Observatory] Structural event export failed; events may be missing.");
       }
     } finally { draining = false; }
@@ -341,8 +461,16 @@ export async function activate(ctx, options = {}) {
         }
       } catch { /* The stream is retried after a bounded pause. */ }
       if (!closing && !stopped) {
+        health.connection_state = "disconnected";
+        health.disconnect_started_ms ??= Date.now();
+        health.last_disconnect_started_ms = health.disconnect_started_ms;
+        scheduleHealth();
         console.warn("[AI Observatory] Structural event stream disconnected; events may be missing.");
         await pause();
+        health.connection_state = "active";
+        health.last_disconnect_ended_ms = Date.now();
+        health.disconnect_started_ms = null;
+        scheduleHealth();
       }
     }
   })();
@@ -391,10 +519,28 @@ export async function activate(ctx, options = {}) {
     abort.abort();
     await boundedWait(events, 1000);
     await boundedWait(drainPromise, 5000);
-    if (queue.length || activeRequest) console.warn("[AI Observatory] Structural event shutdown could not flush all events.");
     stopped = true;
+    activeRequest?.destroy();
+    for (const request of healthRequests) request.destroy();
+    health.connection_state = "stopped";
+    if (healthTimer) clearTimeout(healthTimer);
+    healthTimer = undefined;
+    clearInterval(healthHeartbeat);
+    const finalHealth = encodeHealthSnapshot(healthSnapshot(), { key: config.secretKey });
+    let finalHealthRequest;
+    if (finalHealth) await boundedWait(
+      send(config, finalHealth, (request) => {
+        finalHealthRequest = request;
+        healthRequests.add(request);
+      })
+        .catch(() => false)
+        .finally(() => { if (finalHealthRequest) healthRequests.delete(finalHealthRequest); }),
+      1000,
+    );
+    if (queue.length || activeRequest) console.warn("[AI Observatory] Structural event shutdown could not flush all events.");
     queue.length = 0;
     activeRequest?.destroy();
+    for (const request of healthRequests) request.destroy();
   };
 }
 
