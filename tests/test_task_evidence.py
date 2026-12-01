@@ -39,6 +39,17 @@ def snapshot(tasks: list[dict] | None = None) -> dict:
     }
 
 
+def lifecycle_snapshot(tasks: list[dict] | None = None) -> dict:
+    return {
+        "schema_version": "2.0",
+        "as_of": "2026-11-20T00:00:00Z",
+        "tasks": tasks or [task("task_1", status="blocked")],
+        "submissions": [],
+        "checks": [],
+        "blockers": [],
+    }
+
+
 class TaskEvidenceTests(unittest.TestCase):
     def test_private_file_and_duplicate_json_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -253,6 +264,162 @@ class TaskEvidenceTests(unittest.TestCase):
         ]
         self.assertEqual(summary["unique_bindings_matched"], 1)
         self.assertEqual(summary["unique_bindings_not_observed"], 1)
+
+    def test_lifecycle_artifacts_require_explicit_identities_and_keep_coverage(
+        self,
+    ) -> None:
+        value = task_evidence.validate(
+            {
+                **lifecycle_snapshot(),
+                "submissions": [
+                    {
+                        "id": "submission_1",
+                        "task_id": "task_1",
+                        "artifact_revision": "revision_1",
+                        "prior_submission_id": None,
+                        "disposition": "rejected",
+                        "attested_by": "human",
+                    },
+                    {
+                        "id": "submission_2",
+                        "task_id": "task_1",
+                        "artifact_revision": "revision_2",
+                        "prior_submission_id": "submission_1",
+                        "disposition": "submitted",
+                        "attested_by": "agent",
+                    },
+                    {
+                        "id": "submission_3",
+                        "task_id": "task_1",
+                        "artifact_revision": "revision_3",
+                        "prior_submission_id": "submission_2",
+                        "disposition": "submitted",
+                        "attested_by": "agent",
+                    },
+                ],
+                "checks": [
+                    {
+                        "id": "check_1",
+                        "submission_id": "submission_2",
+                        "artifact_revision": "revision_2",
+                        "applicable": True,
+                        "result": "passed",
+                        "attested_by": "automation",
+                    },
+                    {
+                        "id": "check_2",
+                        "submission_id": "submission_2",
+                        "artifact_revision": "revision_1",
+                        "applicable": True,
+                        "result": "failed",
+                        "attested_by": "automation",
+                    },
+                    {
+                        "id": "check_3",
+                        "submission_id": "submission_3",
+                        "artifact_revision": "revision_3",
+                        "applicable": False,
+                        "result": "unknown",
+                        "attested_by": "unknown",
+                    },
+                ],
+                "blockers": [
+                    {
+                        "id": "blocker_1",
+                        "task_id": "task_1",
+                        "category": "dependency",
+                        "blocked_at": "2026-11-20T00:00:00Z",
+                        "unblocked_at": "2026-11-20T00:05:00Z",
+                        "attested_by": "human",
+                    },
+                    {
+                        "id": "blocker_2",
+                        "task_id": "task_1",
+                        "category": "environment",
+                        "blocked_at": "2026-11-20T01:00:00Z",
+                        "unblocked_at": None,
+                        "attested_by": "human",
+                    },
+                ],
+            }
+        )
+        result = task_evidence.summarize(value, set())
+        lifecycle = result["lifecycle"]
+        self.assertEqual(
+            lifecycle["submissions"]["repair_rounds_after_rejected_predecessor"], 1
+        )
+        self.assertEqual(lifecycle["checks"]["applicable"], 2)
+        self.assertEqual(lifecycle["checks"]["matching_submitted_revision"], 1)
+        self.assertEqual(lifecycle["checks"]["revision_mismatches"], 1)
+        self.assertEqual(lifecycle["checks"]["revision_consistency"], 0.5)
+        self.assertEqual(
+            lifecycle["submissions"]["rejected_predecessors_without_new_revision"], 0
+        )
+        self.assertEqual(lifecycle["blockers"]["by_category"]["dependency"], 1)
+        self.assertEqual(lifecycle["blockers"]["duration_seconds"]["reported"], 1)
+        self.assertEqual(lifecycle["blockers"]["duration_seconds"]["unresolved"], 1)
+        self.assertEqual(lifecycle["blockers"]["duration_seconds"]["p50"], 300)
+        self.assertNotIn("submission_1", json.dumps(result))
+        detailed = task_evidence.summarize(value, set(), include_identifiers=True)
+        self.assertEqual(detailed["lifecycle"]["records"]["checks"][0]["id"], "check_1")
+
+        report = agent_report.build_report(
+            [],
+            dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc),
+            dt.datetime(2026, 11, 21, tzinfo=dt.timezone.utc),
+            task_snapshot=value,
+        )
+        self.assertEqual(
+            report["task_attestations"]["lifecycle"]["checks"]["revision_mismatches"], 1
+        )
+        self.assertNotIn("submission_1", json.dumps(report))
+
+    def test_lifecycle_schema_rejects_inferred_or_invalid_links(self) -> None:
+        base = lifecycle_snapshot()
+        invalid = [
+            {
+                **base,
+                "submissions": [
+                    {
+                        "id": "submission_1",
+                        "task_id": "missing",
+                        "artifact_revision": "revision_1",
+                        "prior_submission_id": None,
+                        "disposition": "submitted",
+                        "attested_by": "human",
+                    }
+                ],
+            },
+            {
+                **base,
+                "submissions": [
+                    {
+                        "id": "submission_1",
+                        "task_id": "task_1",
+                        "artifact_revision": "revision_1",
+                        "prior_submission_id": "submission_1",
+                        "disposition": "submitted",
+                        "attested_by": "human",
+                    }
+                ],
+            },
+            {
+                **base,
+                "blockers": [
+                    {
+                        "id": "blocker_1",
+                        "task_id": "task_1",
+                        "category": "dependency",
+                        "blocked_at": "2026-11-20T01:00:00Z",
+                        "unblocked_at": "2026-11-20T00:00:00Z",
+                        "attested_by": "human",
+                    }
+                ],
+            },
+        ]
+        for evidence in invalid:
+            with self.subTest(evidence=evidence), self.assertRaises(ValueError):
+                task_evidence.validate(evidence)
 
     def test_conditional_tokens_exclude_ambiguous_missing_and_cyclic_turns(
         self,
