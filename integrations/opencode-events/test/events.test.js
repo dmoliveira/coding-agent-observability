@@ -197,6 +197,35 @@ test("producer health snapshots contain only epoch-scoped scalar counters", () =
   assert.equal(encodeHealthSnapshot({ epoch: "bad/id" }, { key: "key" }), null);
 });
 
+test("idle producers heartbeat outside structural counters", async (t) => {
+  delete globalThis[seenKey];
+  const snapshots = [];
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const spans = JSON.parse(Buffer.concat(chunks).toString()).resourceSpans
+        .flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans));
+      snapshots.push(...spans.filter((span) => span.name === "aiobs.producer.health"));
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const config = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: `http://127.0.0.1:${server.address().port}` };
+  const state = context();
+  const stop = await activate(state.ctx, { readConfig: async () => config, healthHeartbeatMs: 10 });
+  await until(() => snapshots.length >= 2);
+  const [first, second] = snapshots.map(spanAttributes);
+  assert.notEqual(first["aiobs.producer.epoch"], "");
+  assert.equal(first["aiobs.producer.queue_admitted"], "0");
+  assert.equal(first["aiobs.producer.unique_emitted"], "0");
+  assert.equal(second["aiobs.producer.epoch"], first["aiobs.producer.epoch"]);
+  await stop();
+  await until(() => snapshots.some((span) => spanAttributes(span)["aiobs.producer.connection_state"] === "stopped"));
+});
+
 test("private destinations require exact loopback or HTTPS tailnet origin", () => {
   const c = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: "http://127.0.0.1:3001" };
   assert.equal(validateConfig(c), true);
