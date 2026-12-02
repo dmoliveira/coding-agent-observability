@@ -401,7 +401,10 @@ export async function activate(ctx, options = {}) {
   const scheduleHealth = () => {
     if (!healthTimer && !stopped) healthTimer = setTimeout(publishHealth, 250);
   };
-  const healthHeartbeat = setInterval(scheduleHealth, 60_000);
+  const heartbeatMs = Number.isSafeInteger(options.healthHeartbeatMs) && options.healthHeartbeatMs >= 10
+    ? options.healthHeartbeatMs
+    : 60_000;
+  const healthHeartbeat = setInterval(scheduleHealth, heartbeatMs);
   scheduleHealth();
   const enqueue = (dedupeKey, payload) => {
     if (stopped || closing || seen.has(dedupeKey)) return;
