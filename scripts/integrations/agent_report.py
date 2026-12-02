@@ -894,6 +894,33 @@ def busy_period_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def compaction_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report independently observed compaction categories; never pair lifecycles."""
+    names = Counter(row["name"] for row in rows)
+    categories = {
+        action: {
+            reason: names[f"aiobs.compaction.{action}.{reason}"]
+            for reason in ("auto", "manual", "unknown")
+        }
+        for action in ("started", "ended", "failed")
+    }
+    return {
+        "starts": categories["started"],
+        "terminal_categories": {
+            "ended": categories["ended"],
+            "failed": categories["failed"],
+        },
+        "pairing": (
+            "unavailable; compaction starts and terminals have separate event "
+            "identities and are independently counted"
+        ),
+        "interpretation": (
+            "Compaction lifecycle categories only. Terminal events and token fields "
+            "do not establish a paired duration, summary quality or context capacity."
+        ),
+    }
+
+
 def group_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "observations": len(rows),
@@ -1366,6 +1393,7 @@ def build_report(
                 sorted(Counter(row["name"] for row in runtime_events).items())
             ),
             "busy_periods": busy_period_summary(runtime_events),
+            "compaction": compaction_summary(runtime_events),
             "compaction_terminal_observations": len(compaction_events),
             "compaction_reported_tokens": usage_summary(
                 compaction_events,

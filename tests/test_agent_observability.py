@@ -1762,6 +1762,17 @@ class ReportTests(unittest.TestCase):
         ]
         value = report.build_report(rows, self.start, self.end)
         runtime = value["runtime_events"]
+        self.assertEqual(
+            runtime["compaction"]["starts"], {"auto": 1, "manual": 0, "unknown": 0}
+        )
+        self.assertEqual(
+            runtime["compaction"]["terminal_categories"],
+            {
+                "ended": {"auto": 1, "manual": 0, "unknown": 0},
+                "failed": {"auto": 0, "manual": 1, "unknown": 0},
+            },
+        )
+        self.assertIn("unavailable", runtime["compaction"]["pairing"])
         self.assertEqual(runtime["compaction_terminal_observations"], 2)
         self.assertEqual(
             runtime["compaction_reported_tokens"]["input"],
