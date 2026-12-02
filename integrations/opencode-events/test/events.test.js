@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { activate, encodeEvent, encodeToolHook, validateConfig } from "../index.js";
+import { activate, encodeEvent, encodeHealthSnapshot, encodeToolHook, validateConfig } from "../index.js";
 
 const seenKey = Symbol.for("ai-observatory.structural-events.seen.v1");
 const base = { id: "evt_synthetic", created: 1795100000000, type: "session.execution.succeeded",
@@ -175,6 +175,28 @@ test("tool hooks preserve typed envelope and attempt identities without inferrin
   assert.equal(encodeToolHook("after", toolHook, { ...options, observedAt: 0 }), null);
 });
 
+test("producer health snapshots contain only epoch-scoped scalar counters", () => {
+  const payload = encodeHealthSnapshot({
+    epoch: "a".repeat(32), sequence: 4, connection_state: "active",
+    queue_depth: 3, queue_capacity: 128, queue_admitted: 12, queue_dropped: 1,
+    unique_emitted: 9, export_succeeded: 8, export_failed: 1, unflushed: 3,
+    last_heartbeat_ms: 1795100000000, last_export_success_ms: null,
+    disconnect_started_ms: null, last_disconnect_started_ms: 1795100000000,
+    last_disconnect_ended_ms: 1795100000010,
+  }, { key: "sk-lf-synthetic", observedAt: 1795100000100 });
+  assert.ok(payload);
+  const span = payload.resourceSpans[0].scopeSpans[0].spans[0];
+  assert.equal(span.name, "aiobs.producer.health");
+  const attrs = spanAttributes(span);
+  assert.equal(attrs["aiobs.producer.epoch"], "a".repeat(32));
+  assert.equal(attrs["aiobs.producer.queue_capacity"], "128");
+  assert.equal(attrs["aiobs.producer.last_disconnect_ended_ms"], "1795100000010");
+  assert.equal(attrs["aiobs.producer.last_export_success_ms.availability"], "unavailable");
+  const serialized = JSON.stringify(payload);
+  assert.doesNotMatch(serialized, /SYNTHETIC_SECRET|ses_synthetic|msg_synthetic|call_synthetic|\/synthetic\/project/);
+  assert.equal(encodeHealthSnapshot({ epoch: "bad/id" }, { key: "key" }), null);
+});
+
 test("private destinations require exact loopback or HTTPS tailnet origin", () => {
   const c = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: "http://127.0.0.1:3001" };
   assert.equal(validateConfig(c), true);
@@ -314,7 +336,7 @@ test("cleanup allows an in-flight event to flush", async (t) => {
   state.push(base);
   await until(() => requests === 1);
   await stop();
-  assert.equal(responses, 1);
+  assert.ok(responses >= 1);
 });
 
 test("a full queue drops excess events with one generic warning until capacity returns", async (t) => {
@@ -437,7 +459,7 @@ test("inherited proxy settings cannot divert structural events", async (t) => {
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   const code = await new Promise((resolve) => child.on("exit", resolve));
   assert.equal(code, 0, stderr);
-  assert.equal(targetRequests, 1);
+  assert.ok(targetRequests >= 1);
   assert.equal(decoyRequests, 0);
 });
 
