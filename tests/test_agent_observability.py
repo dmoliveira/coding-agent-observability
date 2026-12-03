@@ -1757,11 +1757,34 @@ class ReportTests(unittest.TestCase):
                     "EVENT",
                     environment=environment,
                     usageDetails={"input": 999},
+                    input="SYNTHETIC_SECRET",
+                )
+            ),
+            report.select(
+                observation(
+                    "started_unknown",
+                    "aiobs.compaction.started.unknown",
+                    "EVENT",
+                    environment=environment,
+                    result={"text": "SYNTHETIC_SECRET"},
                 )
             ),
         ]
         value = report.build_report(rows, self.start, self.end)
         runtime = value["runtime_events"]
+        self.assertEqual(
+            runtime["compaction"]["starts"], {"auto": 1, "manual": 0, "unknown": 1}
+        )
+        self.assertEqual(
+            runtime["compaction"]["terminal_categories"],
+            {
+                "ended": {"auto": 1, "manual": 0, "unknown": 0},
+                "failed": {"auto": 0, "manual": 1, "unknown": 0},
+            },
+        )
+        self.assertIn("unavailable", runtime["compaction"]["pairing"])
+        self.assertNotIn("duration_seconds", runtime["compaction"])
+        self.assertNotIn("SYNTHETIC_SECRET", json.dumps(value))
         self.assertEqual(runtime["compaction_terminal_observations"], 2)
         self.assertEqual(
             runtime["compaction_reported_tokens"]["input"],
