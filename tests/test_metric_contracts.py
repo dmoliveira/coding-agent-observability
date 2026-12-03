@@ -395,7 +395,9 @@ class MetricContractTests(unittest.TestCase):
             )
             self.assertTrue(components[component_id]["delivery_evidence"])
         self.assertIn("one queued span", components["R5.export_duration"]["formula"])
-        self.assertIn("dividing by 1,000,000", components["R5.export_duration"]["formula"])
+        self.assertIn(
+            "dividing by 1,000,000", components["R5.export_duration"]["formula"]
+        )
         self.assertIn("not de-duplicated", components["R5.rejected_records"]["formula"])
         self.assertIn(
             "missing final snapshot remains unknown",
