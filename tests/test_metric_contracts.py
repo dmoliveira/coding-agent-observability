@@ -381,6 +381,48 @@ class MetricContractTests(unittest.TestCase):
             "explicitly-unavailable-with-reason",
         )
         self.assertEqual(components["Q3.acceptance_rate"]["delivery_state"], "planned")
+        for component_id in (
+            "R5.export_duration",
+            "R5.rejected_records",
+            "R5.shutdown_flush_failures",
+            "R4.queue_items",
+        ):
+            self.assertEqual(
+                components[component_id]["delivery_state"], "source-supported"
+            )
+            self.assertEqual(
+                components[component_id]["contract_conformance"], "not-emitted"
+            )
+            self.assertTrue(components[component_id]["delivery_evidence"])
+        self.assertIn("one queued span", components["R5.export_duration"]["formula"])
+        self.assertIn(
+            "dividing by 1,000,000", components["R5.export_duration"]["formula"]
+        )
+        self.assertIn("not de-duplicated", components["R5.rejected_records"]["formula"])
+        self.assertIn(
+            "missing final snapshot remains unknown",
+            components["R5.shutdown_flush_failures"]["formula"],
+        )
+        for component_id in (
+            "R1.rss",
+            "R1.heap",
+            "R2.retained_state",
+            "R2.workload_sample",
+            "R3.process_cpu",
+            "R3.event_loop_delay",
+            "R4.active_sessions",
+            "R4.observations",
+            "R4.requests",
+            "R4.background_jobs",
+            "R6.availability_states",
+            "R6.restarts",
+            "R6.reloads",
+        ):
+            component = components[component_id]
+            self.assertEqual(
+                component["delivery_state"], "explicitly-unavailable-with-reason"
+            )
+            self.assertTrue(component["delivery_reason"])
 
     def test_family_specific_cohort_and_coverage_contracts(self) -> None:
         components = {

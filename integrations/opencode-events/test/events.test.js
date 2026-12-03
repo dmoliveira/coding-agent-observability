@@ -180,6 +180,13 @@ test("producer health snapshots contain only epoch-scoped scalar counters", () =
     epoch: "a".repeat(32), sequence: 4, connection_state: "active",
     queue_depth: 3, queue_capacity: 128, queue_admitted: 12, queue_dropped: 1,
     unique_emitted: 9, export_succeeded: 8, export_failed: 1, unflushed: 3,
+    export_attempts: 9, rejection_count_covered_requests: 8,
+    rejection_count_pending_requests: 0,
+    export_duration_count: 3, export_duration_sum_us: 5000, export_duration_max_us: 4000,
+    export_duration_lt_10_ms: 1, export_duration_10_to_lt_50_ms: 2,
+    export_duration_50_to_lt_100_ms: 0, export_duration_100_to_lt_500_ms: 0,
+    export_duration_500_to_lt_1000_ms: 0, export_duration_ge_1000_ms: 0,
+    rejected_spans: 2, rejection_count_unavailable: 1, shutdown_flush_failures: 0,
     last_heartbeat_ms: 1795100000000, last_export_success_ms: null,
     disconnect_started_ms: null, last_disconnect_started_ms: 1795100000000,
     last_disconnect_ended_ms: 1795100000010,
@@ -190,11 +197,30 @@ test("producer health snapshots contain only epoch-scoped scalar counters", () =
   const attrs = spanAttributes(span);
   assert.equal(attrs["aiobs.producer.epoch"], "a".repeat(32));
   assert.equal(attrs["aiobs.producer.queue_capacity"], "128");
+  assert.equal(attrs["aiobs.producer.export_duration_count"], "3");
+  assert.equal(attrs["aiobs.producer.export_duration_sum_us"], "5000");
+  assert.equal(attrs["aiobs.producer.rejected_spans"], "2");
+  assert.equal(attrs["aiobs.producer.rejection_count_unavailable"], "1");
   assert.equal(attrs["aiobs.producer.last_disconnect_ended_ms"], "1795100000010");
   assert.equal(attrs["aiobs.producer.last_export_success_ms.availability"], "unavailable");
   const serialized = JSON.stringify(payload);
   assert.doesNotMatch(serialized, /SYNTHETIC_SECRET|ses_synthetic|msg_synthetic|call_synthetic|\/synthetic\/project/);
   assert.equal(encodeHealthSnapshot({ epoch: "bad/id" }, { key: "key" }), null);
+  assert.equal(encodeHealthSnapshot({
+    epoch: "a".repeat(32), sequence: 4, connection_state: "active",
+    queue_depth: 0, queue_capacity: 128, queue_admitted: 0, queue_dropped: 0,
+    unique_emitted: 0, export_succeeded: 0, export_failed: 0, unflushed: 0,
+    export_attempts: 0, rejection_count_covered_requests: 0,
+    rejection_count_pending_requests: 0,
+    export_duration_count: 0, export_duration_sum_us: 0, export_duration_max_us: 0,
+    export_duration_lt_10_ms: -1, export_duration_10_to_lt_50_ms: 0,
+    export_duration_50_to_lt_100_ms: 0, export_duration_100_to_lt_500_ms: 0,
+    export_duration_500_to_lt_1000_ms: 0, export_duration_ge_1000_ms: 0,
+    rejected_spans: 0, rejection_count_unavailable: 0, shutdown_flush_failures: 0,
+    last_heartbeat_ms: null, last_export_success_ms: null,
+    disconnect_started_ms: null, last_disconnect_started_ms: null,
+    last_disconnect_ended_ms: null,
+  }, { key: "key" }), null);
 });
 
 test("idle producers heartbeat outside structural counters", async (t) => {
@@ -221,9 +247,154 @@ test("idle producers heartbeat outside structural counters", async (t) => {
   assert.notEqual(first["aiobs.producer.epoch"], "");
   assert.equal(first["aiobs.producer.queue_admitted"], "0");
   assert.equal(first["aiobs.producer.unique_emitted"], "0");
+  assert.equal(first["aiobs.producer.export_attempts"], "0");
+  assert.equal(first["aiobs.producer.export_duration_count"], "0");
+  assert.equal(first["aiobs.producer.rejected_spans"], "0");
+  assert.equal(first["aiobs.producer.rejection_count_pending_requests"], "0");
   assert.equal(second["aiobs.producer.epoch"], first["aiobs.producer.epoch"]);
   await stop();
   await until(() => snapshots.some((span) => spanAttributes(span)["aiobs.producer.connection_state"] === "stopped"));
+});
+
+test("producer export snapshots measure structural requests and separate rejection coverage", async (t) => {
+  delete globalThis[seenKey];
+  const healthSnapshots = [];
+  let structuralRequests = 0;
+  const outcomes = [
+    { status: 200, body: { partialSuccess: { rejectedSpans: 1 } }, delayMs: 300 },
+    { status: 200, body: {} },
+    { status: 202, body: {} },
+    { status: 200, body: { partialSuccess: { rejectedSpans: "0", errorMessage: "SYNTHETIC_PRIVATE_RESPONSE" } } },
+    { status: 503, body: { error: "SYNTHETIC_PRIVATE_ERROR" } },
+    { status: 200, body: { partialSuccess: {} } },
+    { status: 200, body: { partialSuccess: { rejectedSpans: 2 } } },
+    { status: 200, rawBody: "not-json" },
+    { status: 200, body: { error: "SYNTHETIC_UNKNOWN_RESPONSE" } },
+    { status: 200, body: { partialSuccess: { rejectedSpans: "0", errorMessage: 123 } } },
+  ];
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const spans = JSON.parse(Buffer.concat(chunks).toString()).resourceSpans
+        .flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans));
+      const health = spans.find((span) => span.name === "aiobs.producer.health");
+      if (health) {
+        healthSnapshots.push(health);
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      const outcome = outcomes[structuralRequests++];
+      const respond = () => {
+        response.writeHead(outcome.status, { "Content-Type": "application/json" });
+        response.end(outcome.rawBody ?? JSON.stringify(outcome.body));
+      };
+      if (outcome.delayMs) setTimeout(respond, outcome.delayMs);
+      else respond();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const config = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: `http://127.0.0.1:${server.address().port}` };
+  const state = context();
+  const stop = await activate(state.ctx, { readConfig: async () => config, healthHeartbeatMs: 60_000 });
+  for (let index = 0; index < outcomes.length; index++) {
+    state.push({ ...base, id: `evt_export_${index}` });
+  }
+  await until(() => structuralRequests === outcomes.length);
+  await until(() => healthSnapshots.some((span) =>
+    spanAttributes(span)["aiobs.producer.rejection_count_pending_requests"] === "1"));
+  await until(() => healthSnapshots.some((span) => spanAttributes(span)["aiobs.producer.unique_emitted"] === String(outcomes.length)));
+  await stop();
+
+  const final = healthSnapshots.findLast((span) =>
+    spanAttributes(span)["aiobs.producer.connection_state"] === "stopped");
+  assert.ok(final);
+  const attrs = spanAttributes(final);
+  assert.equal(attrs["aiobs.producer.export_attempts"], "10");
+  assert.equal(attrs["aiobs.producer.export_duration_count"], "10");
+  assert.ok(Number(attrs["aiobs.producer.export_duration_sum_us"]) > 0);
+  assert.ok(Number(attrs["aiobs.producer.export_duration_max_us"]) > 0);
+  const bucketCount = [
+    "export_duration_lt_10_ms",
+    "export_duration_10_to_lt_50_ms",
+    "export_duration_50_to_lt_100_ms",
+    "export_duration_100_to_lt_500_ms",
+    "export_duration_500_to_lt_1000_ms",
+    "export_duration_ge_1000_ms",
+  ].reduce((sum, field) => sum + Number(attrs[`aiobs.producer.${field}`]), 0);
+  assert.equal(bucketCount, 10);
+  assert.equal(attrs["aiobs.producer.rejected_spans"], "1");
+  assert.equal(attrs["aiobs.producer.rejection_count_covered_requests"], "3");
+  assert.equal(attrs["aiobs.producer.rejection_count_unavailable"], "7");
+  assert.equal(attrs["aiobs.producer.rejection_count_pending_requests"], "0");
+  assert.equal(attrs["aiobs.producer.export_succeeded"], "2");
+  assert.equal(attrs["aiobs.producer.export_failed"], "8");
+  assert.equal(attrs["aiobs.producer.shutdown_flush_failures"], "0");
+  assert.doesNotMatch(
+    JSON.stringify(healthSnapshots),
+    /SYNTHETIC_PRIVATE_ERROR|SYNTHETIC_PRIVATE_RESPONSE|SYNTHETIC_UNKNOWN_RESPONSE|SYNTHETIC_SECRET/,
+  );
+});
+
+test("a failed structural export during shutdown records one flush failure", async (t) => {
+  delete globalThis[seenKey];
+  const healthSnapshots = [];
+  let structuralResponse;
+  let structuralRequestReady;
+  let structuralRequests = 0;
+  const receivedStructuralRequest = new Promise((resolve) => { structuralRequestReady = resolve; });
+  const server = createServer((request, response) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const spans = JSON.parse(Buffer.concat(chunks).toString()).resourceSpans
+        .flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans));
+      if (spans.some((span) => span.name === "aiobs.producer.health")) {
+        healthSnapshots.push(...spans.filter((span) => span.name === "aiobs.producer.health"));
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end("{}");
+        return;
+      }
+      structuralRequests++;
+      if (structuralRequests === 1) {
+        structuralResponse = response;
+        structuralRequestReady();
+      } else {
+        response.writeHead(503, { "Content-Type": "application/json" });
+        response.end('{"error":"SYNTHETIC_PRIVATE_ERROR"}');
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const config = { publicKey: "pk-lf-synthetic", secretKey: "sk-lf-synthetic", baseUrl: `http://127.0.0.1:${server.address().port}` };
+  const state = context();
+  const stop = await activate(state.ctx, { readConfig: async () => config, healthHeartbeatMs: 60_000 });
+  state.push({ ...base, id: "evt_shutdown_export" });
+  state.push({ ...base, id: "evt_shutdown_export_second" });
+  await receivedStructuralRequest;
+  const stopping = stop();
+  await Promise.resolve();
+  structuralResponse.writeHead(503, { "Content-Type": "application/json" });
+  structuralResponse.end('{"error":"SYNTHETIC_PRIVATE_ERROR"}');
+  await stopping;
+
+  const final = healthSnapshots.findLast((span) =>
+    spanAttributes(span)["aiobs.producer.connection_state"] === "stopped");
+  assert.ok(final);
+  const attrs = spanAttributes(final);
+  assert.equal(attrs["aiobs.producer.export_attempts"], "2");
+  assert.equal(attrs["aiobs.producer.export_duration_count"], "2");
+  assert.equal(attrs["aiobs.producer.rejection_count_unavailable"], "2");
+  assert.equal(attrs["aiobs.producer.rejection_count_pending_requests"], "0");
+  assert.equal(attrs["aiobs.producer.export_failed"], "2");
+  assert.equal(attrs["aiobs.producer.shutdown_flush_failures"], "1");
+  assert.doesNotMatch(
+    JSON.stringify(healthSnapshots),
+    /SYNTHETIC_PRIVATE_ERROR|SYNTHETIC_SECRET/,
+  );
 });
 
 test("private destinations require exact loopback or HTTPS tailnet origin", () => {

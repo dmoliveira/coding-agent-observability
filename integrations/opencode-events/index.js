@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 const environment = "ai-observatory-opencode-events";
-const producerVersion = "0.2.0";
+const producerVersion = "0.3.0";
 const types = [
   "session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
   "session.compaction.started", "session.compaction.ended", "session.compaction.failed",
@@ -21,6 +21,14 @@ const sourceVersionPattern = /^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$/
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const attribute = (key, value) => ({ key, value: { stringValue: value } });
 const counter = (key, value) => attribute(key, String(value));
+const exportDurationBuckets = [
+  { field: "export_duration_lt_10_ms", upperUs: 10_000 },
+  { field: "export_duration_10_to_lt_50_ms", upperUs: 50_000 },
+  { field: "export_duration_50_to_lt_100_ms", upperUs: 100_000 },
+  { field: "export_duration_100_to_lt_500_ms", upperUs: 500_000 },
+  { field: "export_duration_500_to_lt_1000_ms", upperUs: 1_000_000 },
+  { field: "export_duration_ge_1000_ms", upperUs: Infinity },
+];
 
 export function validateConfig(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -223,8 +231,22 @@ export function encodeHealthSnapshot(snapshot, options = {}) {
   if (!snapshot || typeof snapshot !== "object" || typeof key !== "string" || !key ||
     !identifier.test(snapshot.epoch ?? "") || !Number.isSafeInteger(observedAt) || observedAt <= 0) return null;
   const numeric = ["queue_depth", "queue_capacity", "queue_admitted", "queue_dropped",
-    "unique_emitted", "export_succeeded", "export_failed", "unflushed"];
+    "unique_emitted", "export_succeeded", "export_failed", "unflushed",
+    "export_attempts", "rejection_count_covered_requests",
+    "rejection_count_pending_requests",
+    "export_duration_count", "export_duration_sum_us", "export_duration_max_us",
+    ...exportDurationBuckets.map(({ field }) => field),
+    "rejected_spans", "rejection_count_unavailable", "shutdown_flush_failures"];
   if (!numeric.every((name) => Number.isSafeInteger(snapshot[name]) && snapshot[name] >= 0)) return null;
+  const durationBucketTotal = exportDurationBuckets.reduce((total, { field }) => total + snapshot[field], 0);
+  if (!Number.isSafeInteger(durationBucketTotal) ||
+    durationBucketTotal !== snapshot.export_duration_count ||
+    snapshot.export_duration_count > snapshot.export_attempts ||
+    snapshot.export_duration_max_us > snapshot.export_duration_sum_us ||
+    snapshot.rejection_count_covered_requests + snapshot.rejection_count_unavailable +
+      snapshot.rejection_count_pending_requests !== snapshot.export_attempts ||
+    snapshot.rejected_spans > snapshot.rejection_count_covered_requests ||
+    snapshot.export_succeeded + snapshot.export_failed > snapshot.export_attempts) return null;
   if (!["active", "disconnected", "stopped"].includes(snapshot.connection_state)) return null;
   const identity = (purpose, length) => createHmac("sha256", key)
     .update(JSON.stringify([`aiobs.producer-health.v1.${purpose}`, snapshot.epoch, snapshot.sequence]))
@@ -261,37 +283,87 @@ export function encodeHealthSnapshot(snapshot, options = {}) {
   };
 }
 
+function spanCount(body) {
+  if (!body || !Array.isArray(body.resourceSpans)) return null;
+  let count = 0;
+  for (const resource of body.resourceSpans) {
+    if (!Array.isArray(resource?.scopeSpans)) return null;
+    for (const scope of resource.scopeSpans) {
+      if (!Array.isArray(scope?.spans)) return null;
+      count += scope.spans.length;
+    }
+  }
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
+function rejectedSpanCount(value, sentSpans) {
+  if (typeof value === "string" && /^(0|[1-9][0-9]*)$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 && value <= sentSpans ? value : null;
+}
+
 function send(config, body, setRequest) {
+  const startedAt = process.hrtime.bigint();
   return new Promise((resolve) => {
-    const url = new URL("/api/public/otel/v1/traces", config.baseUrl);
-    const payload = JSON.stringify(body);
-    const authorization = "Basic " + Buffer.from(`${config.publicKey}:${config.secretKey}`).toString("base64");
-    const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
-      method: "POST", agent: false, rejectUnauthorized: true, timeout: 5000,
-      headers: { Authorization: authorization, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
-    }, (response) => {
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size <= 65536) chunks.push(chunk);
-        else response.destroy();
+    let finished = false;
+    const finish = (ok, rejectedSpans) => {
+      if (finished) return;
+      finished = true;
+      const elapsed = process.hrtime.bigint() - startedAt;
+      resolve({
+        ok,
+        rejectedSpans,
+        durationUs: elapsed > 0n ? Number(elapsed / 1_000n) : 0,
       });
-      response.on("error", () => resolve(false));
-      response.on("aborted", () => resolve(false));
-      response.on("end", () => {
-        if (response.statusCode < 200 || response.statusCode >= 300 || size > 65536) return resolve(false);
-        try {
-          const result = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-          const rejected = result?.partialSuccess?.rejectedSpans ?? 0;
-          resolve(rejected === 0 || rejected === "0");
-        } catch { resolve(false); }
+    };
+    try {
+      const sentSpans = spanCount(body);
+      // The structural producer intentionally emits one queued span per export request.
+      if (sentSpans !== 1) return finish(false, null);
+      const url = new URL("/api/public/otel/v1/traces", config.baseUrl);
+      const payload = JSON.stringify(body);
+      const authorization = "Basic " + Buffer.from(`${config.publicKey}:${config.secretKey}`).toString("base64");
+      const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+        method: "POST", agent: false, rejectUnauthorized: true, timeout: 5000,
+        headers: { Authorization: authorization, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) },
+      }, (response) => {
+        const chunks = [];
+        let size = 0;
+        response.on("data", (chunk) => {
+          size += chunk.length;
+          if (size <= 65536) chunks.push(chunk);
+          else response.destroy();
+        });
+        response.on("error", () => finish(false, null));
+        response.on("aborted", () => finish(false, null));
+        response.on("end", () => {
+          if (response.statusCode !== 200 || size > 65536) return finish(false, null);
+          try {
+            const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            if (!result || typeof result !== "object" || Array.isArray(result)) return finish(false, null);
+            // OTLP full success leaves partialSuccess unset; partial success must include rejectedSpans.
+            if (result.partialSuccess === undefined) {
+              const fullSuccess = Object.keys(result).length === 0;
+              return finish(fullSuccess, fullSuccess ? 0 : null);
+            }
+            if (Object.keys(result).some((key) => key !== "partialSuccess")) return finish(false, null);
+            if (!result.partialSuccess || typeof result.partialSuccess !== "object" ||
+              Array.isArray(result.partialSuccess)) return finish(false, null);
+            if (Object.keys(result.partialSuccess).some((key) =>
+              !["rejectedSpans", "errorMessage"].includes(key)) ||
+              (result.partialSuccess.errorMessage !== undefined &&
+                result.partialSuccess.errorMessage !== null &&
+                typeof result.partialSuccess.errorMessage !== "string")) return finish(false, null);
+            const rejected = rejectedSpanCount(result.partialSuccess.rejectedSpans, sentSpans);
+            if (rejected === null) return finish(false, null);
+            finish(rejected === 0, rejected);
+          } catch { finish(false, null); }
+        });
       });
-    });
-    setRequest(request);
-    request.on("timeout", () => request.destroy());
-    request.on("error", () => resolve(false));
-    request.end(payload);
+      setRequest(request);
+      request.on("timeout", () => request.destroy());
+      request.on("error", () => finish(false, null));
+      request.end(payload);
+    } catch { finish(false, null); }
   });
 }
 
@@ -351,6 +423,15 @@ export async function activate(ctx, options = {}) {
     unique_emitted: 0,
     export_succeeded: 0,
     export_failed: 0,
+    export_attempts: 0,
+    rejection_count_covered_requests: 0,
+    export_duration_count: 0,
+    export_duration_sum_us: 0,
+    export_duration_max_us: 0,
+    ...Object.fromEntries(exportDurationBuckets.map(({ field }) => [field, 0])),
+    rejected_spans: 0,
+    rejection_count_unavailable: 0,
+    shutdown_flush_failures: 0,
     connection_state: "active",
     disconnect_started_ms: null,
     last_disconnect_started_ms: null,
@@ -362,11 +443,35 @@ export async function activate(ctx, options = {}) {
   let healthPublishing = false;
   let healthPending = false;
   const healthRequests = new Set();
+  let shutdownFlushFailureRecorded = false;
+  const recordShutdownFlushFailure = () => {
+    if (shutdownFlushFailureRecorded) return;
+    shutdownFlushFailureRecorded = true;
+    health.shutdown_flush_failures++;
+  };
+  const recordExport = (result) => {
+    if (Number.isSafeInteger(result.durationUs) && result.durationUs >= 0) {
+      health.export_duration_count++;
+      health.export_duration_sum_us += result.durationUs;
+      health.export_duration_max_us = Math.max(health.export_duration_max_us, result.durationUs);
+      const bucket = exportDurationBuckets.find(({ upperUs }) => result.durationUs < upperUs);
+      if (bucket) health[bucket.field]++;
+    }
+    if (result.rejectedSpans === null) health.rejection_count_unavailable++;
+    else {
+      health.rejection_count_covered_requests++;
+      health.rejected_spans += result.rejectedSpans;
+    }
+  };
   const healthSnapshot = (unflushed = queue.length + structuralInFlight) => ({
     ...health,
     sequence: health.sequence++,
     queue_depth: queue.length,
     queue_capacity: 128,
+    rejection_count_pending_requests: Math.max(
+      0,
+      health.export_attempts - health.rejection_count_covered_requests - health.rejection_count_unavailable,
+    ),
     unflushed,
   });
   const publishHealth = () => {
@@ -429,21 +534,26 @@ export async function activate(ctx, options = {}) {
       while (!stopped && queue.length) {
         const payload = queue.shift();
         queueFullReported = false;
-        let ok = false;
+        let result = { ok: false, rejectedSpans: null, durationUs: null };
         structuralInFlight++;
-        try { ok = await send(config, payload, (request) => { activeRequest = request; }); }
+        health.export_attempts++;
+        try { result = await send(config, payload, (request) => { activeRequest = request; }); }
         catch { /* Failed sends must not prevent the remaining queue from draining. */ }
         finally {
           structuralInFlight--;
           activeRequest = undefined;
         }
+        recordExport(result);
         health.unique_emitted++;
-        if (ok) {
+        if (result.ok) {
           health.export_succeeded++;
           health.last_export_success_ms = Date.now();
-        } else health.export_failed++;
+        } else {
+          health.export_failed++;
+          if (closing) recordShutdownFlushFailure();
+        }
         scheduleHealth();
-        if (!ok && !stopped) console.warn("[AI Observatory] Structural event export failed; events may be missing.");
+        if (!result.ok && !stopped) console.warn("[AI Observatory] Structural event export failed; events may be missing.");
       }
     } finally { draining = false; }
   };
@@ -522,6 +632,11 @@ export async function activate(ctx, options = {}) {
     abort.abort();
     await boundedWait(events, 1000);
     await boundedWait(drainPromise, 5000);
+    if (queue.length || activeRequest || structuralInFlight) {
+      recordShutdownFlushFailure();
+      activeRequest?.destroy();
+      await boundedWait(drainPromise, 1000);
+    }
     stopped = true;
     activeRequest?.destroy();
     for (const request of healthRequests) request.destroy();

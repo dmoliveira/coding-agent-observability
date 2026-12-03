@@ -3247,8 +3247,8 @@
         }
       ],
       "delivery_state_summary": {
-        "implemented": 1,
-        "planned": 3
+        "planned": 3,
+        "implemented": 1
       }
     },
     {
@@ -4694,8 +4694,8 @@
         }
       ],
       "delivery_state_summary": {
-        "implemented": 3,
-        "planned": 3
+        "planned": 3,
+        "implemented": 3
       }
     },
     {
@@ -5876,8 +5876,8 @@
         }
       ],
       "delivery_state_summary": {
-        "explicitly-unavailable-with-reason": 1,
-        "implemented": 1
+        "implemented": 1,
+        "explicitly-unavailable-with-reason": 1
       }
     },
     {
@@ -6687,8 +6687,8 @@
         }
       ],
       "delivery_state_summary": {
-        "explicitly-unavailable-with-reason": 1,
-        "implemented": 4
+        "implemented": 4,
+        "explicitly-unavailable-with-reason": 1
       }
     },
     {
@@ -8909,9 +8909,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No per-process RSS samples with process identity and timestamps are emitted by the pinned source adapters or structural producer. Shared process memory must not be apportioned to agents; Node APIs are prospective, not collected evidence.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -8951,9 +8951,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No per-process heap samples with process identity and timestamps are emitted by the pinned source adapters or structural producer. Node APIs are prospective, not collected evidence.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -8979,7 +8979,7 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 2
+        "explicitly-unavailable-with-reason": 2
       }
     },
     {
@@ -9007,9 +9007,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No comparable workload manifest and explicit post-cleanup observation are collected, so retained-state baselines and leak claims are unavailable.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events. Independent assessment or controlled experiment is required; no production outcome claim.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9049,9 +9049,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No source-backed workload identity, comparable baseline, and declared cleanup observation are collected for a retained-state sample.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events. Independent assessment or controlled experiment is required; no production outcome claim.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9077,7 +9077,7 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 2
+        "explicitly-unavailable-with-reason": 2
       }
     },
     {
@@ -9105,9 +9105,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No process-CPU sampler with a declared sampling window, producer epoch, and workload normalization is emitted; elapsed exporter duration is not CPU use.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9147,9 +9147,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No source-backed event-loop-delay samples or compatible sampling window are emitted; queue or exporter duration is not event-loop delay.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9175,7 +9175,7 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 2
+        "explicitly-unavailable-with-reason": 2
       }
     },
     {
@@ -9203,9 +9203,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "The structural producer does not emit a complete, source-backed active-session gauge; observed busy-period events are not an active-session snapshot.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9245,9 +9245,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No process-wide active-observation gauge is emitted; local structural event export counters do not measure all observations.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9287,9 +9287,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No source-backed active-request gauge is emitted; structural queue depth is not a request gauge.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9318,7 +9318,7 @@
           "name": "Distinct queue items gauge",
           "unit": "count",
           "calculation_rule": "Use only this named atomic component under the family definition; do not sum sibling components.",
-          "formula": "R4.queue_items: value = count(distinct stable source_record_id where the source-backed predicate for 'R4.queue_items' is true within the declared population); report zero only after a complete eligible scan.",
+          "formula": "R4.queue_items: at each producer-health snapshot, report the structural producer queue_depth as the number of queued structural spans and queue_capacity separately; this is one producer-local queue, not a total across processes or agents.",
           "formula_source": "family definition; component numerator, denominator, population, aggregation, source and missingness are required on each metric instance",
           "definition_version": "1.1",
           "numerator": null,
@@ -9326,16 +9326,19 @@
           "aggregation": "count",
           "eligibility": "Use only records explicitly eligible under this family definition: Active sessions, observations, requests, queue items and background jobs as distinct gauges. Require an explicit cohort and stable source identity; if the source predicate or denominator is not evidenced, report unavailable.",
           "exclusions": "Keep missing, invalid, duplicate, conflicting, ambiguous, unmatched, pending and censored records in separate coverage counts. Exclude only under the declared cohort rule; never treat exclusion or incomplete scans as zero.",
-          "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
+          "timestamp_basis": "Plugin-local structural queue depth and capacity at producer-health snapshot time, scoped to the producer epoch.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
-          "delivery_evidence": [],
+          "delivery_state": "source-supported",
+          "delivery_evidence": [
+            "integrations/opencode-events/index.js::healthSnapshot",
+            "integrations/opencode-events/test/events.test.js::producer health snapshots contain only epoch-scoped scalar counters"
+          ],
           "delivery_reason": null,
-          "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
-          "timestamp_basis_status": "requires_source_probe",
+          "source_requirement": "The structural producer exposes only its own queue depth/capacity in producer-health snapshots; do not treat this as a process-wide or agent-attributed gauge.",
+          "timestamp_basis_status": "observed",
           "cohort_contract": {
-            "population_basis": "process_sample_time",
+            "population_basis": "snapshot_as_of",
             "cohort_state": "bounded_source_window_not_lifecycle_closed",
             "eligibility_rule": "Use only records explicitly eligible under this family definition: Active sessions, observations, requests, queue items and background jobs as distinct gauges. Require an explicit cohort and stable source identity; if the source predicate or denominator is not evidenced, report unavailable.",
             "closure_rule": "Require explicit process identity, producer epoch, sample times and end-of-window watermark; a restart begins a new epoch.",
@@ -9345,7 +9348,7 @@
             "late_data_policy": "Require source event-time watermark and declared max lateness before closing; late arrivals create a new versioned result, not silent mutation; no automatic history backfill.",
             "watermark_requirement": "Record exact source watermark and lateness allowance; absent watermark means open/incomplete population and no completeness claim.",
             "source_clock_uncertainty_policy": "Record measured source-clock uncertainty or explicit unavailable reason. Cross-source order is ambiguous unless event separation exceeds combined uncertainty; never resolve by nearest-time matching.",
-            "sampling_design": "unknown_pending_source_probe",
+            "sampling_design": "bounded_source_snapshot",
             "selection_probability": null,
             "selection_probability_status": "unknown",
             "pooling_policy": "per_stratum_descriptive_only",
@@ -9371,9 +9374,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No source-backed active-background-job gauge or complete job lifecycle is emitted.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9399,7 +9402,8 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 5
+        "explicitly-unavailable-with-reason": 4,
+        "source-supported": 1
       }
     },
     {
@@ -9416,7 +9420,7 @@
           "name": "Exporter operation duration distribution",
           "unit": "seconds",
           "calculation_rule": "Use only this named atomic component under the family definition; do not sum sibling components.",
-          "formula": "duration_s = exporter operation end timestamp - exporter operation start timestamp for the same export ID; include failed exports only in their declared outcome population.",
+          "formula": "source_duration_us = monotonic end - start for one structural-event exporter attempt; one queued span is sent per attempt. For a metric instance in this component's seconds unit, convert sum_us and max_us by dividing by 1,000,000 and express bucket bounds in seconds. Include successful, partially rejected, failed and malformed-response attempts in the duration population. The producer emits per-epoch count, sum, maximum and fixed buckets, not individual durations or percentiles; producer-health snapshot POSTs are excluded.",
           "formula_source": "family definition; component numerator, denominator, population, aggregation, source and missingness are required on each metric instance",
           "definition_version": "1.1",
           "numerator": null,
@@ -9424,14 +9428,17 @@
           "aggregation": "distribution",
           "eligibility": "Use only records explicitly eligible under this family definition: Export duration, rejected records and shutdown flush failures, independent from missing data inference. Require an explicit cohort and stable source identity; if the source predicate or denominator is not evidenced, report unavailable.",
           "exclusions": "Keep missing, invalid, duplicate, conflicting, ambiguous, unmatched, pending and censored records in separate coverage counts. Exclude only under the declared cohort rule; never treat exclusion or incomplete scans as zero.",
-          "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
+          "timestamp_basis": "Same-process monotonic process.hrtime.bigint() around the structural HTTP export attempt; producer-health sample time is wall-clock and separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
-          "delivery_evidence": [],
+          "delivery_state": "source-supported",
+          "delivery_evidence": [
+            "integrations/opencode-events/index.js::recordExport",
+            "integrations/opencode-events/test/events.test.js::producer export snapshots"
+          ],
           "delivery_reason": null,
-          "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
-          "timestamp_basis_status": "requires_source_probe",
+          "source_requirement": "The structural producer measures one queued span's HTTP request/response operation with same-process monotonic time. Values are aggregate counters scoped to the producer epoch; producer-health POSTs are excluded.",
+          "timestamp_basis_status": "observed",
           "cohort_contract": {
             "population_basis": "interval_start_end",
             "cohort_state": "bounded_source_window_not_lifecycle_closed",
@@ -9443,12 +9450,12 @@
             "late_data_policy": "Require source event-time watermark and declared max lateness before closing; late arrivals create a new versioned result, not silent mutation; no automatic history backfill.",
             "watermark_requirement": "Record exact source watermark and lateness allowance; absent watermark means open/incomplete population and no completeness claim.",
             "source_clock_uncertainty_policy": "Prefer same-process monotonic endpoints. For wall-clock endpoints record both uncertainty bounds; uncertain ordering or uncertainty spanning zero makes duration invalid/ambiguous.",
-            "sampling_design": "unknown_pending_source_probe",
-            "selection_probability": null,
-            "selection_probability_status": "unknown",
+            "sampling_design": "producer_stage_census",
+            "selection_probability": 1.0,
+            "selection_probability_status": "known",
             "pooling_policy": "completed_only_descriptive",
             "uncertainty_policy": "Descriptive complete-source counts report coverage/source limitations, not sampling confidence intervals. Sampled estimates require prespecified estimator, independent cluster unit/count and interval method; otherwise uncertainty is unavailable or small_sample.",
-            "cluster_unit": "requires_source_probe",
+            "cluster_unit": "producer_epoch",
             "multiplicity_policy": "Not applicable to this descriptive component; do not infer a hypothesis test or objective threshold.",
             "quantile_method_policy": "Record exact finite-sample quantile algorithm/interpolation for each percentile; never average precomputed percentiles."
           }
@@ -9458,7 +9465,7 @@
           "name": "Exporter rejected-record count",
           "unit": "count",
           "calculation_rule": "Use only this named atomic component under the family definition; do not sum sibling components.",
-          "formula": "R5.rejected_records: value = count(distinct stable source_record_id where the source-backed predicate for 'R5.rejected_records' is true within the declared population); report zero only after a complete eligible scan.",
+          "formula": "R5.rejected_records = sum of valid OTLP partialSuccess.rejectedSpans values across HTTP 200 structural export attempts; an unset partialSuccess in an otherwise valid empty OTLP response reports zero. Non-200 HTTP responses and malformed/missing/out-of-range rejection fields are counted separately as rejection-count-unavailable; unsettled attempts remain pending, not zero. One span is sent per attempt; counts are attempt-based, are not de-duplicated by underlying event identity, and do not establish destination ingestion.",
           "formula_source": "family definition; component numerator, denominator, population, aggregation, source and missingness are required on each metric instance",
           "definition_version": "1.1",
           "numerator": null,
@@ -9466,14 +9473,18 @@
           "aggregation": "count",
           "eligibility": "Use only records explicitly eligible under this family definition: Export duration, rejected records and shutdown flush failures, independent from missing data inference. Require an explicit cohort and stable source identity; if the source predicate or denominator is not evidenced, report unavailable.",
           "exclusions": "Keep missing, invalid, duplicate, conflicting, ambiguous, unmatched, pending and censored records in separate coverage counts. Exclude only under the declared cohort rule; never treat exclusion or incomplete scans as zero.",
-          "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
+          "timestamp_basis": "OTLP rejection count is parsed at local response completion and accumulated in a producer-epoch counter; snapshot time is wall-clock.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
-          "delivery_evidence": [],
+          "delivery_state": "source-supported",
+          "delivery_evidence": [
+            "integrations/opencode-events/index.js::rejectedSpanCount",
+            "integrations/opencode-events/index.js::recordExport",
+            "integrations/opencode-events/test/events.test.js::producer export snapshots"
+          ],
           "delivery_reason": null,
-          "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
-          "timestamp_basis_status": "requires_source_probe",
+          "source_requirement": "Use only valid OTLP response partialSuccess.rejectedSpans or the valid full-success case where partialSuccess is unset. Preserve malformed/failed response rejection counts as unavailable, separately from export failure; one span is sent per attempt.",
+          "timestamp_basis_status": "observed",
           "cohort_contract": {
             "population_basis": "process_sample_time",
             "cohort_state": "bounded_source_window_not_lifecycle_closed",
@@ -9485,9 +9496,9 @@
             "late_data_policy": "Require source event-time watermark and declared max lateness before closing; late arrivals create a new versioned result, not silent mutation; no automatic history backfill.",
             "watermark_requirement": "Record exact source watermark and lateness allowance; absent watermark means open/incomplete population and no completeness claim.",
             "source_clock_uncertainty_policy": "Record measured source-clock uncertainty or explicit unavailable reason. Cross-source order is ambiguous unless event separation exceeds combined uncertainty; never resolve by nearest-time matching.",
-            "sampling_design": "unknown_pending_source_probe",
-            "selection_probability": null,
-            "selection_probability_status": "unknown",
+            "sampling_design": "producer_stage_census",
+            "selection_probability": 1.0,
+            "selection_probability_status": "known",
             "pooling_policy": "per_stratum_descriptive_only",
             "uncertainty_policy": "Descriptive complete-source counts report coverage/source limitations, not sampling confidence intervals. Sampled estimates require prespecified estimator, independent cluster unit/count and interval method; otherwise uncertainty is unavailable or small_sample.",
             "cluster_unit": "producer_epoch",
@@ -9500,7 +9511,7 @@
           "name": "Shutdown flush-failure count",
           "unit": "count",
           "calculation_rule": "Use only this named atomic component under the family definition; do not sum sibling components.",
-          "formula": "R5.shutdown_flush_failures: value = count(distinct stable source_record_id where the source-backed predicate for 'R5.shutdown_flush_failures' is true within the declared population); report zero only after a complete eligible scan.",
+          "formula": "R5.shutdown_flush_failures: for each producer epoch, record one count when any structural export fails after close begins or the bounded drain ends with queued/in-flight work; otherwise record zero only in a stopped snapshot. This is an epoch-level any-failure signal, not a count of individual failed spans; a missing final snapshot remains unknown.",
           "formula_source": "family definition; component numerator, denominator, population, aggregation, source and missingness are required on each metric instance",
           "definition_version": "1.1",
           "numerator": null,
@@ -9508,14 +9519,17 @@
           "aggregation": "count",
           "eligibility": "Use only records explicitly eligible under this family definition: Export duration, rejected records and shutdown flush failures, independent from missing data inference. Require an explicit cohort and stable source identity; if the source predicate or denominator is not evidenced, report unavailable.",
           "exclusions": "Keep missing, invalid, duplicate, conflicting, ambiguous, unmatched, pending and censored records in separate coverage counts. Exclude only under the declared cohort rule; never treat exclusion or incomplete scans as zero.",
-          "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
+          "timestamp_basis": "Structural export outcome observed during plugin close and bounded drain, scoped to the producer epoch; final health snapshot time is wall-clock.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
-          "delivery_evidence": [],
+          "delivery_state": "source-supported",
+          "delivery_evidence": [
+            "integrations/opencode-events/index.js::recordShutdownFlushFailure",
+            "integrations/opencode-events/test/events.test.js::failed structural export during shutdown"
+          ],
           "delivery_reason": null,
-          "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
-          "timestamp_basis_status": "requires_source_probe",
+          "source_requirement": "The structural producer records at most one failure per epoch when a send fails while closing or the existing bounded drain ends with queued/in-flight work. A missing final snapshot is not zero.",
+          "timestamp_basis_status": "observed",
           "cohort_contract": {
             "population_basis": "process_sample_time",
             "cohort_state": "bounded_source_window_not_lifecycle_closed",
@@ -9539,7 +9553,7 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 3
+        "source-supported": 3
       }
     },
     {
@@ -9567,9 +9581,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "The plugin event-subscription state is producer-local and does not establish service availability; no independent service-state interval source is present.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9609,9 +9623,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No explicit service restart record is emitted; a producer epoch change alone is not evidence of a restart.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9651,9 +9665,9 @@
           "timestamp_basis": "Process sample wall-clock UTC plus monotonic sample time, scoped to an explicit process/producer epoch; controlled workload start/end remain separate.",
           "transform_version_policy": "Metric instance must name the exact transform implementation version; if no transform is implemented/versioned, use null and explain in provenance_notes.",
           "contract_conformance": "not-emitted",
-          "delivery_state": "planned",
+          "delivery_state": "explicitly-unavailable-with-reason",
           "delivery_evidence": [],
-          "delivery_reason": null,
+          "delivery_reason": "No explicit service reload record is emitted; a producer epoch change alone is not evidence of a reload.",
           "source_requirement": "New source-native instrumentation/adapter is required; do not infer absent identities or events.",
           "timestamp_basis_status": "requires_source_probe",
           "cohort_contract": {
@@ -9679,7 +9693,7 @@
         }
       ],
       "delivery_state_summary": {
-        "planned": 3
+        "explicitly-unavailable-with-reason": 3
       }
     },
     {
