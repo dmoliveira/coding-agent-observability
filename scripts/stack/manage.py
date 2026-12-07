@@ -9,9 +9,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import docker_engine_is_recent, load_config, maintenance_lock, run_compose
+from stack.keepalive import disable_for_down
 
 
 def main(action: str) -> int:
+    if action == "down":
+        disable_for_down()
     if action in ("up", "down"):
         with maintenance_lock():
             return operate(action)

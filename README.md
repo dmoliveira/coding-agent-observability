@@ -16,7 +16,7 @@ OpenCode is the coding-agent integration currently supported by this repository;
 
 ## 🚀 Start the server
 
-Requirements: macOS or Linux, Python 3.10+, Docker Engine **28+** with Docker Compose, Make, and free localhost ports `3000` and `9090`. The initial image downloads require internet access. On macOS, start Docker Desktop first.
+Requirements: macOS or Linux, Python 3.10+, Docker Engine **28+** with Docker Compose, Make, and free localhost ports `3000` and `9090`. The initial image downloads require internet access. On macOS, start Docker Desktop or OrbStack first.
 
 ```sh
 git clone https://github.com/dmoliveira/coding-agent-observability.git
@@ -35,10 +35,29 @@ Sign in at <http://127.0.0.1:3000>. In the **Coding Agents** project, create a L
 
 ```sh
 make status              # container health
+make keepalive-on        # macOS: start at login and recover the stack
+make keepalive-status    # check the optional supervisor
+make keepalive-off       # disable recovery, leaving running containers alone
 make logs                # may contain sensitive data
-make down                # stop and remove containers, keep volumes
+make down                # disable recovery, then stop containers and keep volumes
 make up                  # start again with the same data
 ```
+
+The optional macOS LaunchAgent starts the selected Docker runtime at user login,
+then checks every minute that this Compose project is running. Docker's existing
+container restart policies handle process crashes; the agent brings the project
+back if the Docker engine or containers were stopped. It preserves the current
+Docker context and never changes or removes volumes. `make down` disables the
+agent before stopping the stack; `make keepalive-off` only disables automation
+and leaves the stack running. Logs are stored privately at
+`~/Library/Logs/ai-observatory-coding-agent-observability-keepalive.log`.
+
+This runs only while the Mac is powered on and the user is logged in; macOS sleep
+or logout interrupts service. Configure the Mac's power settings accordingly.
+The LaunchAgent supports Docker Desktop (`default` or `desktop-linux`) and
+OrbStack (`orbstack`) contexts. It must be enabled from the checkout containing
+the private `.env`; keep that checkout at a stable path. Other platforms retain
+the existing Docker restart policies but do not install this LaunchAgent.
 
 Keep `.env` private and backed up: it includes your administrator password and the keys needed to read stored data. Docker administrators and other users with sufficient host access can also access container data.
 
