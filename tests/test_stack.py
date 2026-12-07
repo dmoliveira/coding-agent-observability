@@ -21,6 +21,7 @@ class StackTests(unittest.TestCase):
             mock.patch.object(manage, "load_config", return_value=config),
             mock.patch.object(manage, "run_compose") as run,
             mock.patch.object(manage, "maintenance_lock", return_value=nullcontext()),
+            mock.patch.object(manage, "disable_for_down") as disable_keepalive,
             mock.patch.object(
                 tailscale, "disable", side_effect=ValueError("route changed")
             ),
@@ -28,6 +29,7 @@ class StackTests(unittest.TestCase):
         ):
             manage.main("down")
         run.assert_called_once_with(config, "down")
+        disable_keepalive.assert_called_once_with()
 
 
 if __name__ == "__main__":
