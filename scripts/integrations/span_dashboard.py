@@ -25,9 +25,9 @@ import common
 from integrations import lmstudio
 from integrations import span_dashboard_definition as spec
 from integrations.opencode import NoRedirect, write_new
+from integrations.report_core import MAX_RESPONSE
 
 STATE_NAME = ".ai-observatory.span-dashboard-state.json"
-MAX_RESPONSE = 4 * 1024 * 1024
 RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 FIELDS = {
     "evaluator": (
