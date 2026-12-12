@@ -25,6 +25,7 @@ AUTH = "Basic " + base64.b64encode(f"{PUBLIC}:{SECRET}".encode()).decode()
 
 class Collector(BaseHTTPRequestHandler):
     requests: ClassVar[list[tuple[str, dict[str, str], bytes]]] = []
+    fail_next = False
 
     def log_message(self, *_: object) -> None:
         pass
@@ -45,6 +46,12 @@ class Collector(BaseHTTPRequestHandler):
         if self.headers.get("Content-Encoding") == "gzip":
             raw = gzip.decompress(raw)
         type(self).requests.append((self.path, dict(self.headers), raw))
+        if type(self).fail_next:
+            type(self).fail_next = False
+            self.send_response(503)
+            self.send_header("Retry-After", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -179,6 +186,8 @@ def run() -> None:
                     "XDG_DATA_HOME": str(root / "data"),
                     "XDG_STATE_HOME": str(root / "state"),
                     "XDG_CACHE_HOME": str(root / "cache"),
+                    "CI": "true",
+                    "OPENCODE_DISABLE_MODELS_FETCH": "1",
                     "MOCK_KEY": "local-test",
                     "LANGFUSE_PUBLIC_KEY": "pk-lf-unrelated",
                     "LANGFUSE_SECRET_KEY": "sk-lf-unrelated",
@@ -222,23 +231,28 @@ def run() -> None:
                     raise AssertionError("Synthetic global installation failed")
                 assert SECRET not in installed.stdout + installed.stderr
 
-            def execute(disabled: bool) -> None:
+            def execute(disabled: bool, *, retries: bool = False) -> None:
                 Model.sent_tool = False
                 run_env = env.copy()
                 if disabled:
                     run_env["AI_OBSERVATORY_DISABLED"] = "1"
+                if retries:
+                    run_env["AI_OBSERVATORY_EXPORT_RETRIES"] = "1"
                 result = subprocess.run(
                     [
                         "opencode",
                         "--standalone",
                         "run",
                         "--auto",
+                        "--title",
+                        "Synthetic global tracing test",
                         "--model",
                         "mock/mock-model",
                         "Read sample.txt, then reply.",
                     ],
                     cwd=work,
                     env=run_env,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     timeout=180,
@@ -280,9 +294,17 @@ def run() -> None:
             execute(disabled=True)
             time.sleep(1)
             assert len(spans()) == len(before), "disabled session exported observations"
+            for retries in (False, True):
+                Collector.requests.clear()
+                Collector.fail_next = True
+                execute(disabled=False, retries=retries)
+                assert Collector.requests, "no OTLP request after restart"
+                first = Collector.requests[0][2]
+                attempts = sum(body == first for _, _, body in Collector.requests)
+                assert attempts == (2 if retries else 1), (retries, attempts)
             assert not Decoy.requests
             print(
-                "PASS: installer, default tracing, generation, tool, private destination, poisoned environment and startup opt-out"
+                "PASS: installer, default tracing, generation, tool, private destination, poisoned environment, startup opt-out and export retry policy"
             )
     finally:
         for instance in (collector, decoy, model):

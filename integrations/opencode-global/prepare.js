@@ -22,7 +22,7 @@ const originalHashes = [
 // Prepared hashes are checked again during activation: an unpatched or unexpected
 // upstream dependency must never silently read unrelated credentials or use Cloud.
 const preparedHashes = [
-  "b10de1121c99a394126a446522d711b593ce6e7ba074a120bd46515728efdcb4",
+  "2c804cadc07a73b8738ea9835738d88a904643ce69310e71c16ce21412510769",
   "31c16f28410f9551e921fa43143469681f777c47bbbbbdbffecf553a3720d7e9",
 ];
 const digest = (buffer) => createHash("sha256").update(buffer).digest("hex");
@@ -67,6 +67,12 @@ function patchRuntime(source) {
   );
   // A process-wide NODE_TLS_REJECT_UNAUTHORIZED=0 must not weaken this exporter.
   source = replaceOnce(source, "return new Agent(options);", "return new Agent({ ...options, rejectUnauthorized: true });");
+  // The event subscriber awaits forceFlush. A retryable OTLP response can
+  // otherwise block later turns and consume the standalone shutdown grace.
+  // This upstream counter excludes the initial HTTP attempt.
+  source = replaceOnce(source, "const MAX_ATTEMPTS = 5;",
+    'const retryExports = process.env.AI_OBSERVATORY_EXPORT_RETRIES === "1";\nconst MAX_ATTEMPTS = retryExports ? 5 : 0;',
+  );
   source = replaceOnce(source,
     `function getCostAttributes(cost) {
 	if (cost > 0) return { "langfuse.observation.cost_details": JSON.stringify({ total: cost }) };
@@ -130,7 +136,7 @@ function getCostAttributes(cost) {
   );
   return replaceOnce(source,
     "\t\tbaseUrl: input.baseUrl,\n\t\tenvironment: input.environment,\n\t\tshouldExportSpan:",
-    "\t\tbaseUrl: input.baseUrl,\n\t\tenvironment: input.environment,\n\t\tmediaUploadEnabled: false,\n\t\tcompression: \"gzip\",\n\t\tshouldExportSpan:",
+    "\t\tbaseUrl: input.baseUrl,\n\t\tenvironment: input.environment,\n\t\tmediaUploadEnabled: false,\n\t\ttimeout: retryExports ? 5 : 1,\n\t\tcompression: \"gzip\",\n\t\tshouldExportSpan:",
   );
 }
 
