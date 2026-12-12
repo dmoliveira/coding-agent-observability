@@ -46,8 +46,8 @@ agent-dashboards: ## Create or update measured OpenCode and project-tool dashboa
 agent-report: ## Print a bounded metadata-only OpenCode report as JSON
 	@$(PYTHON) scripts/integrations/agent_report.py
 
-subagent-report: ## Show child session selections and usage for PROJECT (default: current directory)
-	@$(PYTHON) scripts/integrations/subagent_report.py
+subagent-report: ## Show child selections for PROJECT (COMPACT=1 for top selections and fan-out)
+	@$(PYTHON) scripts/integrations/subagent_report.py $(if $(filter 1,$(COMPACT)),--compact)
 
 agent-eval-demo: ## Judge three synthetic task examples using local LM Studio
 	@$(PYTHON) scripts/integrations/agent_evaluate.py --demo

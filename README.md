@@ -134,7 +134,8 @@ The standalone flag is important: a normal client connects to the already-runnin
 To inspect subagent usage **without enabling tracing**, run
 `make subagent-report PROJECT=/absolute/project/directory`. This uses one
 OpenCode V2 session listing to group child sessions by agent, stored model
-and reasoning variant. [Interpret the snapshot](docs/agent-observability.md#subagent-snapshot)
+and reasoning variant. Add `COMPACT=1` to see the five busiest selections
+and how many children share a parent. [Interpret the snapshot](docs/agent-observability.md#subagent-snapshot)
 before using it to choose a smaller model.
 
 ```sh

@@ -83,6 +83,116 @@ class SubagentReportTests(unittest.TestCase):
         self.assertEqual(usage["output"]["excluded"], 1)
         self.assertNotIn("total", usage)
 
+    def test_compact_distinguishes_concentrated_and_distributed_children(self):
+        parents = [session(f"private-parent-{i}") for i in range(100)]
+        children = [
+            session(
+                f"private-child-{i}", parentID=p["id"], agent="a" if i < 60 else "b"
+            )
+            for i, p in enumerate(parents)
+        ]
+        spread = subagents.report(children + parents, None, 200, compact=True)
+        for child in children:
+            child["parentID"] = parents[0]["id"]
+        concentrated = subagents.report(children + parents, None, 200, compact=True)
+        self.assertEqual(spread["fanout"]["matched_parents"], 100)
+        self.assertEqual(spread["fanout"]["max_children_per_matched_parent"], 1)
+        self.assertEqual(concentrated["fanout"]["matched_parents"], 1)
+        self.assertEqual(concentrated["fanout"]["max_children_per_matched_parent"], 100)
+        a, b = concentrated["by_stored_selection"]
+        self.assertEqual(a["fanout"]["max_children_per_matched_parent"], 60)
+        self.assertEqual(b["fanout"]["max_children_per_matched_parent"], 40)
+        self.assertIsNone(b["fanout"]["max_children_per_unmatched_ref"])
+        self.assertNotIn("private", json.dumps(concentrated).lower())
+
+    def test_compact_separates_absent_moved_and_unknown_model_parents(self):
+        child = session("a", parentID="private-absent")
+        rows = [
+            child,
+            dict(child, id="b"),
+            dict(child, id="c", location={"directory": "/another"}),
+            dict(child, id="d", projectID="another-project"),
+            dict(child, id="fork", fork={"sessionID": "a"}),
+            session("parent", model=None),
+            session("e", parentID="parent"),
+            session("f", parentID="parent", location={"directory": "/another"}),
+        ]
+        result = subagents.report(rows, None, 10, compact=True)
+        self.assertEqual(result["child_sessions"], 6)
+        self.assertEqual(
+            result["fanout"],
+            {
+                "matched_parents": 1,
+                "max_children_per_matched_parent": 1,
+                "unmatched_parent_refs": 3,
+                "max_children_per_unmatched_ref": 2,
+            },
+        )
+        self.assertEqual(
+            result["by_stored_selection"][0]["parent_selection_comparison"],
+            {
+                "unknown_model": 1,
+                "different_location": 1,
+                "parent_not_in_project_sample": 4,
+            },
+        )
+        for marker in ("private", "another"):
+            self.assertNotIn(marker, json.dumps(result).lower())
+
+    def test_compact_cli_keeps_whole_page_counts_on_one_read(self):
+        directory = str(Path.cwd())
+        children = [
+            session(f"private-{i}", parentID="private-parent", agent=f"agent-{i:03}")
+            for i in reversed(range(198))
+        ]
+        for value in (0, -1):
+            children.append(
+                session(
+                    str(value),
+                    parentID="private-parent",
+                    agent="top",
+                    tokens={"input": value},
+                )
+            )
+        for row in children:
+            row["location"]["directory"] = directory
+        full = subagents.report(children, directory, 200)
+        self.assertEqual(full["schema_version"], "1.0")
+        self.assertEqual(len(full["by_stored_selection"]), 199)
+        cli = mock.MagicMock()
+        page = {"data": children, "cursor": {"next": "PRIVATE CURSOR"}}
+        cli.stdout = io.BytesIO(json.dumps(page).encode())
+        cli.wait.return_value = 0
+        output = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, {"PROJECT": directory}),
+            mock.patch.object(sys, "argv", ["report", "--compact"]),
+            mock.patch.object(subprocess, "Popen") as start,
+            contextlib.redirect_stdout(output),
+        ):
+            start.return_value.__enter__.return_value = cli
+            self.assertEqual(subagents.main(), 0)
+        start.assert_called_once()
+        self.assertEqual(urlsplit(start.call_args.args[0][3]).path, "/api/session")
+        self.assertNotIn("private", output.getvalue().lower())
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["schema_version"], "aiobs.subagent-routing.v1")
+        self.assertTrue(result["limit_reached"])
+        self.assertEqual(result["fanout"]["max_children_per_unmatched_ref"], 200)
+        self.assertIsNone(result["fanout"]["max_children_per_matched_parent"])
+        self.assertEqual(result["omitted_selections"], 194)
+        self.assertEqual(result["omitted_child_sessions"], 194)
+        groups = result["by_stored_selection"]
+        self.assertEqual(
+            [g["agent"] for g in groups],
+            ["top", "agent-000", "agent-001", "agent-002", "agent-003"],
+        )
+        self.assertEqual(
+            groups[0]["session_tokens"],
+            {"input": {"sum": 0, "reported": 1, "missing": 0, "excluded": 1}},
+        )
+        self.assertEqual(groups[1]["session_tokens"], {})
+
     def test_refuse_unscoped_ambiguous_or_over_budget_input(self):
         row = session("a")
         for rows in (

@@ -10,11 +10,12 @@ For a routing check without Langfuse, tracing or a model call, run:
 
 ```sh
 make subagent-report PROJECT=/absolute/project/directory
+make subagent-report PROJECT=/absolute/project/directory COMPACT=1
 python3 scripts/integrations/subagent_report.py --all-directories --limit 200
 ```
 
-The first command scopes the report to an exact directory (default: the current
-directory). Linked worktrees are separate. The second explicitly samples across
+Both Make commands scope the report to an exact directory (default: the current
+directory). Linked worktrees are separate. The last command explicitly samples across
 the configured OpenCode service. This is a single `opencode api get /api/session`
 read of up to 200 recent non-archived sessions, including parents. It does not
 follow cursors, fetch messages or store a file. A full page is a sample, not a
@@ -29,6 +30,23 @@ project and location. Missing parents, changed locations and unknown models
 are counted separately. A matching selection does not prove inheritance:
 either session can change models. These are not per-generation totals, dollar
 savings, or evidence that delegated work was useful.
+
+Use `COMPACT=1` (CLI: `--compact`) to see whether a busy route reflects one
+large fan-out or many parents. The `aiobs.subagent-routing.v1` JSON view shows
+the five selections with the most child sessions, breaking ties by agent,
+provider, model and variant. `omitted_selections` and `omitted_child_sessions`
+count the remainder. Page counts include them. An omitted token field was
+missing for every session in that selection; zeros and exclusions stay visible.
+
+`fanout` counts direct children across the page and separately within each
+shown selection. `matched_parents` counts distinct same-project, same-directory
+parents with sampled children, even when the model is unknown. A parent may
+appear in several selections. References without a sampled parent are counted
+separately by project, child directory and parent ID; known location mismatches
+are excluded from both counts. A `null` maximum means no qualifying group.
+For example, 40 children under one parent suggest checking that delegation
+pattern before changing a model used by many unrelated tasks. The counts
+measure neither concurrency nor a complete session tree.
 
 The list response can include private titles, paths, permissions and metadata;
 the report omits these and raw IDs. Agent and model names can still be sensitive.
