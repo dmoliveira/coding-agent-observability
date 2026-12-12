@@ -4,6 +4,38 @@ The measured dashboards and report use existing Langfuse data. They **do not cal
 
 The source-backed [capability and instrumentation matrix](https://github.com/dmoliveira/coding-agent-observability/blob/main/docs/specs/harness-capability-matrix.md) defines planned C1/C2/C10 inventory contracts and documents paths that are only partially observed or currently opaque. It is a specification, not a live capability listing or dashboard.
 
+## Subagent snapshot
+
+For a routing check without Langfuse, tracing or a model call, run:
+
+```sh
+make subagent-report PROJECT=/absolute/project/directory
+python3 scripts/integrations/subagent_report.py --all-directories --limit 200
+```
+
+The first command scopes the report to an exact directory (default: the current
+directory). Linked worktrees are separate. The second explicitly samples across
+the configured OpenCode service. This is a single `opencode api get /api/session`
+read of up to 200 recent non-archived sessions, including parents. It does not
+follow cursors, fetch messages or store a file. A full page is a sample, not a
+complete history. The CLI response is limited to 4 MiB and ten seconds. Tested
+with OpenCode 2.5.1.
+
+`by_stored_selection` groups non-fork sessions with a `parentID` by their
+recorded agent, provider, model and variant. It reports session-level token
+fields separately, with missing and invalid counts. A reported zero differs
+from missing usage. Parent comparisons require an exact session ID in the same
+project and location. Missing parents, changed locations and unknown models
+are counted separately. A matching selection does not prove inheritance:
+either session can change models. These are not per-generation totals, dollar
+savings, or evidence that delegated work was useful.
+
+The list response can include private titles, paths, permissions and metadata;
+the report omits these and raw IDs. Agent and model names can still be sensitive.
+For actual model activity across **all** roles, use `opencode stats --days 7 --models --cost`.
+Compare quality, turns, calls, tokens and elapsed time on the same tasks before
+changing routing defaults.
+
 ## Dashboards
 
 After connecting the global OpenCode plugin and starting Langfuse, run:

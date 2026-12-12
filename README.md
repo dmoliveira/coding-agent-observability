@@ -131,6 +131,12 @@ The standalone flag is important: a normal client connects to the already-runnin
 
 ## 📊 Explore agent operations
 
+To inspect subagent usage **without enabling tracing**, run
+`make subagent-report PROJECT=/absolute/project/directory`. This uses one
+OpenCode V2 session listing to group child sessions by agent, stored model
+and reasoning variant. [Interpret the snapshot](docs/agent-observability.md#subagent-snapshot)
+before using it to choose a smaller model.
+
 ```sh
 make agent-dashboards  # measured Langfuse dashboards; prints their URLs
 make agent-report      # structural, machine-readable JSON for the last seven days
