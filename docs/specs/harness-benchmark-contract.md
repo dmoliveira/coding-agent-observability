@@ -4,6 +4,9 @@
 **Owners:** `task_6288` (fixtures and pair eligibility), `task_6298` (synthetic judgment calibration), and `task_6299` (offline paired summaries); plans `memory_411`, `memory_412`; shared metric contract `memory_398`.
 **Fixture artifacts:** [`tests/fixtures/harness-benchmark/v1/`](../../tests/fixtures/harness-benchmark/v1/).
 
+The separate R7 adapter-overhead experiment has its own frozen protocol and
+synthetic-only boundary in [`synthetic-overhead-benchmark.md`](synthetic-overhead-benchmark.md).
+
 This contract supplies a minimal deterministic starting point for independent synthetic assessment and controlled comparisons. It does not establish deployed task outcomes, model quality, production task-lifecycle capture, or population-level effectiveness. All fixture prose and run records used by tests are synthetic. The optional `agent_evaluate.py --demo` remains an explicit LM Studio invocation. The offline calibration helper (`task_6298`) summarizes already-returned labels against held-out synthetic targets only; it makes no model call, reports attested-reference provenance and unresolved outputs, and does not advance X6 delivery state. The paired-summary helper (`task_6299`) similarly consumes only supplied synthetic labels and resource values; it does not run a benchmark or advance metric delivery.
 
 ## Versioned artifacts and evidence classes
