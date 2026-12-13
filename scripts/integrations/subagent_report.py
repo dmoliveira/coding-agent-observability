@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from integrations import agent_report
+from integrations import report_core
 
 MAX_SESSIONS = 200
 COMPACT_SELECTIONS = 5
@@ -26,7 +26,9 @@ def session_page(directory: str | None, limit: int) -> list[dict]:
     query = {"order": "desc", "archived": "false", "limit": str(limit)}
     if directory is not None:
         query["directory"] = directory
-    budget = agent_report.ReportBudget(max_seconds=10, max_response_bytes=4 * 1024**2)
+    budget = report_core.ReportBudget(
+        max_seconds=10, max_response_bytes=report_core.MAX_RESPONSE
+    )
     with subprocess.Popen(
         ["opencode", "api", "get", "/api/session?" + urlencode(query)],
         stdin=subprocess.DEVNULL,
@@ -34,7 +36,7 @@ def session_page(directory: str | None, limit: int) -> list[dict]:
         stderr=subprocess.DEVNULL,
     ) as cli:
         try:
-            with agent_report.enforce_wall_time_budget(budget):
+            with report_core.enforce_wall_time_budget(budget):
                 raw = cli.stdout.read(budget.response_limit() + 1)
                 budget.record_response_bytes(len(raw))
                 if cli.wait(timeout=budget.request_timeout()):
@@ -173,7 +175,7 @@ def report(
 
     for key in selections:
         agent, provider, model, variant = key
-        tokens = agent_report.usage_summary(
+        tokens = report_core.usage_summary(
             groups[key], TOKEN_KEYS, schema_version="2.0"
         )
         item = {
