@@ -18,7 +18,7 @@ const pages = [
   { slug: "licenses", label: "Third-party notices", title: "Third-party notices", description: "Attribution and licenses for the projects this stack builds upon.", source: "THIRD_PARTY_NOTICES.md" },
 ];
 const expectedFiles = new Set([
-  "index.html", "assets/site.css", "assets/mark.svg", "assets/observatory-hero.png",
+  "index.html", "assets/site.css", "assets/mark.svg", "assets/observatory-hero.png", "assets/observatory.webp",
   "robots.txt", "sitemap.xml", ...pages.map(({ slug }) => `${slug}/index.html`),
 ]);
 const expectedDirectories = new Set(["assets", ...pages.map(({ slug }) => slug)]);
@@ -121,6 +121,7 @@ for (const directory of expectedDirectories) await mkdir(path.join(destination, 
 await copyFile(await safeInput(root, "site/index.html"), path.join(destination, "index.html"));
 await copyFile(await safeInput(root, "site/assets/site.css"), path.join(destination, "assets/site.css"));
 await copyFile(await safeInput(root, "site/assets/mark.svg"), path.join(destination, "assets/mark.svg"));
+await copyFile(await safeInput(root, "site/assets/observatory.webp"), path.join(destination, "assets/observatory.webp"));
 await copyFile(await safeInput(root, "assets/observatory-hero.png"), path.join(destination, "assets/observatory-hero.png"));
 for (const page of pages) {
   let source = await readFile(await safeInput(root, page.source), "utf8");

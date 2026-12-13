@@ -37,28 +37,33 @@
     <section class="hero shell" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> LOCAL-FIRST · SELF-HOSTED · OPEN SOURCE</p>
-        <h1 id="hero-title">Your agents<br class="mobile-break"> do a lot.<br><em>See the whole story.</em></h1>
-        <p class="hero-lede">A quieter, clearer home for coding-agent traces. Run Langfuse on your own machine and follow OpenCode sessions, generations, and tool calls from start to finish.</p>
+        <h1 id="hero-title">Trace your agent.<br><em>Step by step.</em></h1>
+        <p class="hero-lede">Run Langfuse locally to see which tools OpenCode used, what the model returned and where the session spent its time.</p>
         <div class="button-row">
-          <a class="button button-primary" href="guide/">Get started <span aria-hidden="true">↗</span></a>
-          <a class="button button-secondary" href="https://github.com/dmoliveira/coding-agent-observability">View on GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button button-primary" href="guide/">Set up locally <span aria-hidden="true">→</span></a>
+          <a class="button button-secondary" href="opencode/">Connect OpenCode <span aria-hidden="true">→</span></a>
         </div>
-        <p class="hero-footnote"><span aria-hidden="true">◌</span> Your observability stack. Your machine. Your data.</p>
+        <p class="hero-footnote"><a href="security/">What gets recorded?</a></p>
       </div>
       <div class="hero-visual" aria-label="Illustration of the observatory and an example trace">
         <div class="observatory-art" aria-hidden="true"></div>
-        <div class="orbit orbit-one" aria-hidden="true"></div>
-        <div class="orbit orbit-two" aria-hidden="true"></div>
-        <div class="visual-label"><span aria-hidden="true">✳</span> A LITTLE MORE CLARITY</div>
         <div class="trace-card">
-          <div class="trace-card-top"><span><span class="status-dot" aria-hidden="true"></span> TRACE EXPLORER</span><span>ILLUSTRATIVE</span></div>
-          <div class="trace-title"><span class="trace-icon" aria-hidden="true">⌘</span><div><strong>Coding session</strong><small>From question to outcome</small></div></div>
+          <div class="trace-card-top"><span><span class="status-dot" aria-hidden="true"></span> EXAMPLE TRACE</span><span>3 STEPS</span></div>
+          <div class="trace-title"><span class="trace-icon" aria-hidden="true">⌘</span><div><strong>“Why did this test fail?”</strong><small>Open a step to inspect the session.</small></div></div>
           <div class="trace-list">
-            <div class="trace-item"><span class="trace-line-dot mint" aria-hidden="true"></span><span>Understand the request</span><small>SESSION</small></div>
-            <div class="trace-item"><span class="trace-line-dot violet" aria-hidden="true"></span><span>Generate a response</span><small>MODEL</small></div>
-            <div class="trace-item"><span class="trace-line-dot amber" aria-hidden="true"></span><span>Run a tool</span><small>TOOL</small></div>
+            <details name="trace">
+              <summary class="trace-item"><span class="trace-line-dot mint" aria-hidden="true"></span>Read the request<small>SESSION</small></summary>
+              <p>The session groups the question, the assistant’s responses and the tools used to investigate the failure.</p>
+            </details>
+            <details name="trace">
+              <summary class="trace-item"><span class="trace-line-dot violet" aria-hidden="true"></span>Choose a next step<small>MODEL</small></summary>
+              <p>The model requests the test output. Inspect the generation to see the request, response and elapsed time.</p>
+            </details>
+            <details name="trace">
+              <summary class="trace-item"><span class="trace-line-dot amber" aria-hidden="true"></span>Inspect the result<small>TOOL</small></summary>
+              <p>The tool returns a failed assertion. Compare the expected and actual values with the explanation that follows.</p>
+            </details>
           </div>
-          <div class="trace-card-bottom"><span>One connected story</span><span class="trace-wave" aria-hidden="true">▂ ▃ ▅ ▃ ▆ ▄ ▂ ▅ ▃</span></div>
         </div>
       </div>
     </section>
