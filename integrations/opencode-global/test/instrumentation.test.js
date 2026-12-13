@@ -65,7 +65,7 @@ async function until(predicate, timeout = 10000) {
 }
 
 test("real instrumentation isolates diagnostics, settings and exporter failures", async (t) => {
-  const environment = ["OTEL_TRACES_SAMPLER", "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "LANGFUSE_DEBUG"];
+  const environment = ["OTEL_TRACES_SAMPLER", "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", "LANGFUSE_DEBUG", "AI_OBSERVATORY_EXPORT_RETRIES"];
   const before = new Map(environment.map((key) => [key, process.env[key]]));
   const diagnosticKey = Symbol.for("opentelemetry.js.api.1");
   const previousDiagnostic = globalThis[diagnosticKey];
@@ -84,6 +84,7 @@ test("real instrumentation isolates diagnostics, settings and exporter failures"
   process.env.OTEL_BSP_MAX_EXPORT_BATCH_SIZE = "0";
   process.env.OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT = "1";
   process.env.LANGFUSE_DEBUG = "true";
+  delete process.env.AI_OBSERVATORY_EXPORT_RETRIES;
 
   const requests = [];
   let mode = "fail";
@@ -94,7 +95,7 @@ test("real instrumentation isolates diagnostics, settings and exporter failures"
       const raw = Buffer.concat(chunks);
       const text = (req.headers["content-encoding"] === "gzip" ? gunzipSync(raw) : raw).toString("utf8");
       requests.push(text);
-      res.writeHead(mode === "fail" ? 500 : 200, { "Content-Type": "application/json" });
+      res.writeHead(mode === "fail" ? 503 : 200, { "Content-Type": "application/json" });
       res.end(mode === "fail" ? "SYNTHETIC_PRIVATE_FIRST" : mode === "invalid" ? "SYNTHETIC_PRIVATE_ECHO" : "{}");
     });
   });
@@ -121,6 +122,8 @@ test("real instrumentation isolates diagnostics, settings and exporter failures"
   mode = "ok";
   await turn("s2", "SYNTHETIC_PRIVATE_SECOND");
   await until(() => requests.some((body) => body.includes("SYNTHETIC_PRIVATE_SECOND")));
+  assert.equal(requests.filter((body) => body.includes("SYNTHETIC_PRIVATE_FIRST")).length, 1,
+    "the failed batch was retried before processing the next turn");
   mode = "invalid";
   await turn("s3", "SYNTHETIC_PRIVATE_ECHO");
   await until(() => requests.some((body) => body.includes("SYNTHETIC_PRIVATE_ECHO")));
