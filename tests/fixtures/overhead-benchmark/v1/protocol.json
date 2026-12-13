@@ -1,0 +1,33 @@
+{
+  "schema_version": "aiobs.r7-synthetic-overhead-protocol.v1",
+  "protocol_id": "opencode-adapter-overhead",
+  "cohort_id": "r7-synthetic-adapter-v1",
+  "harness_version": "aiobs-synthetic-opencode-context-v1",
+  "workloads": [
+    {
+      "id": "synthetic-10-turns",
+      "turn_count": 10
+    },
+    {
+      "id": "synthetic-50-turns",
+      "turn_count": 50
+    }
+  ],
+  "replicates_per_workload": 4,
+  "order_schedule": "alternate_baseline_candidate_by_replicate",
+  "cache_condition": "fresh_process_os_cache_uncontrolled",
+  "reset_protocol_id": "fresh-worker-no-persistent-storage",
+  "cleanup_grace_seconds": 5.25,
+  "collector": {
+    "kind": "fake-loopback-otlp-v1",
+    "response_status": 200,
+    "response_body": "{}",
+    "retain_payloads": false
+  },
+  "limits": {
+    "max_runs": 16,
+    "worker_timeout_seconds": 60,
+    "max_collector_request_bytes": 8388608,
+    "max_turns_per_workload": 50
+  }
+}

@@ -8,7 +8,7 @@ include make/stack.mk
 include make/integrations.mk
 include make/backup.mk
 
-.PHONY: test lint check prepare-opencode-test prepare-site site-build smoke-opencode-global smoke-opencode-shared smoke-opencode-events
+.PHONY: test lint check prepare-opencode-test prepare-site site-build smoke-opencode-global smoke-opencode-shared smoke-opencode-events benchmark-opencode-overhead
 
 prepare-opencode-test: ## Install and prepare the pinned OpenCode test plugin
 	npm --prefix integrations/opencode-global ci --ignore-scripts --no-audit --no-fund
@@ -40,3 +40,6 @@ smoke-opencode-shared: prepare-opencode-test ## Test shared-server tracing throu
 
 smoke-opencode-events: prepare-opencode-test ## Test structural events using isolated synthetic services
 	$(PYTHON) tests/smoke_opencode_events.py
+
+benchmark-opencode-overhead: prepare-opencode-test ## Measure synthetic OpenCode adapter overhead against a fake collector
+	node tests/benchmark_opencode_overhead.mjs
