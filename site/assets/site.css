@@ -158,6 +158,21 @@ h1, h2, h3, p { margin-top: 0; }
   .trace-list summary small { display: none; }
   .trace-list summary::after { margin-left: auto; }
 }
+.timeline {
+  display: grid; grid-template-columns: repeat(3,auto); justify-content: space-between;
+  margin-bottom: .8rem; padding: .9rem; color: #d3ddec; background: #091520; border-radius: 12px;
+  font: .78rem/1.5 ui-monospace,monospace; gap: .5rem;
+}
+.timing { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr 13fr 5fr; gap: 3px; }
+.timing i { height: .7rem; background: #78ebc9; border-radius: 3px; }
+.timing i:nth-child(2) { background: #beb1ff; }
+.timing i:last-child { background: #ffcd92; }
+.trace-card:has(details[open]) .timing i { opacity: .26; }
+.trace-card:has(details:first-child[open]) .timing i:first-child,
+.trace-card:has(details:nth-child(2)[open]) .timing i:nth-child(2),
+.trace-card:has(details:last-child[open]) .timing i:last-child { opacity: 1; }
+.trace-list samp { display: block; margin: .3rem 0 .9rem 1rem; padding: .65rem .9rem; color: #d5e7ff; background: #091520; border-left: 2px solid var(--mint); font-size: .82rem; overflow-wrap: anywhere; }
+@media (max-width: 540px) { .timeline { padding: .6rem; font-size: .7rem; } .hero .observatory-art { aspect-ratio: 2.75; } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }

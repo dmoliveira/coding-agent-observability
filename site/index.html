@@ -50,18 +50,25 @@
         <div class="trace-card">
           <div class="trace-card-top"><span><span class="status-dot" aria-hidden="true"></span> EXAMPLE TRACE</span><span>3 STEPS</span></div>
           <div class="trace-title"><span class="trace-icon" aria-hidden="true">⌘</span><div><strong>“Why did this test fail?”</strong><small>Open a step to inspect the session.</small></div></div>
+          <div class="timeline" aria-label="Example elapsed time">
+            <div class="timing" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span>Input 0.2 s</span><span>Model 1.3 s</span><span>Tool 0.5 s</span>
+          </div>
           <div class="trace-list">
             <details name="trace">
               <summary class="trace-item"><span class="trace-line-dot mint" aria-hidden="true"></span>Read the request<small>SESSION</small></summary>
               <p>The session groups the question, the assistant’s responses and the tools used to investigate the failure.</p>
+              <samp>00.00 → 00.20 · Load failed test: total_after_discount</samp>
             </details>
             <details name="trace">
               <summary class="trace-item"><span class="trace-line-dot violet" aria-hidden="true"></span>Choose a next step<small>MODEL</small></summary>
               <p>The model requests the test output. Inspect the generation to see the request, response and elapsed time.</p>
+              <samp>00.20 → 01.50 · Read the assertion and compare totals.</samp>
             </details>
             <details name="trace">
               <summary class="trace-item"><span class="trace-line-dot amber" aria-hidden="true"></span>Inspect the result<small>TOOL</small></summary>
               <p>The tool returns a failed assertion. Compare the expected and actual values with the explanation that follows.</p>
+              <samp>01.50 → 02.00 · Expected 90.00, received 100.00. Was the 10% discount applied?</samp>
             </details>
           </div>
         </div>
